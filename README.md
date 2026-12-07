@@ -68,7 +68,9 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ## 装
 
 ```bash
-magpie plugin add MYCF711/magpie-marvis
+magpie plugin add magpie-marvis-2api                       # npm（若已发布）
+magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
+magpie plugin add ./magpie-marvis-2api-0.2.59.tgz          # 下载 Release 里的 tgz
 ```
 
 装完在 magpie 设置里 **供应商 → 添加 → 腾讯 Marvis**，选登录方式：

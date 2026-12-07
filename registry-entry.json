@@ -1,5 +1,5 @@
 {
-  "package": "magpie-marvis",
+  "package": "magpie-marvis-2api",
   "name": "腾讯 Marvis TENCENT",
   "providers": [
     "marvis"

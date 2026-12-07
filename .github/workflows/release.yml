@@ -122,6 +122,19 @@ jobs:
               --notes-file notes.md
           fi
 
+      # 附一个 npm 的成品 tgz：没有 npm 账号的人也能下载后本地安装
+      #   magpie plugin add ./magpie-marvis-2api-<版本>.tgz
+      - name: 附上 npm pack 产物
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          npm pack --pack-destination .
+          TGZ=$(ls -1 *.tgz | head -1)
+          echo "打包产物：$TGZ"
+          gh release upload "$REF_NAME" "$TGZ" --clobber
+
   npm:
     runs-on: ubuntu-latest
     needs: release
@@ -149,9 +162,10 @@ jobs:
             exit 0
           fi
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error title=NPM_TOKEN 未配置::在仓库 Settings → Secrets and variables → Actions 加 NPM_TOKEN；没有它 npm 步骤不能假装成功"
-            echo "✗ 缺少 NPM_TOKEN：npm 发布门禁失败（不是跳过）" >&2
-            exit 1
+            # 本 fork 未必配置 npm 账号：Release 里的 tgz 就是成品包，
+            # 没有 token 只记一条警告，不让发版变红。
+            echo "::warning title=NPM_TOKEN 未配置::跳过 npm 发布；成品包见 Release 里的 tgz"
+            exit 0
           fi
           set +e
           if [ -f scripts/publish-npm.mjs ]; then
