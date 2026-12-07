@@ -1,5 +1,24 @@
 # 更新记录
 
+## 0.2.71 — 2026-12-07
+
+### 改为原生实例名（不再走入口路由）
+
+2026-12-07 实测出腾讯的三个名字分别是什么，据此把主槽位换成真实实例名：
+
+| 传入 model | 返回体 model |
+|---|---|
+| `deepseek-v4.1-flash-external` | `deepseek-v4-1-flash-261017` |
+| `main-auto` | `default` |
+| `deepseek-v4-1-flash-261017` | 400 无效模型id |
+
+- 主槽位 `main-auto` → `deepseek-v4.1-flash-external`，**对外显示名不变**，
+  返回体天然是真实模型名，0.2.65 的 `"default"` 改写降级为兜底
+- `DEFAULT_MODEL` 跟着改
+- 新增归一：`main-auto` → 新槽位，老路由组不作废
+- 测试跟着换成新槽位名，并加一条旧入口兼容锁
+
+
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 

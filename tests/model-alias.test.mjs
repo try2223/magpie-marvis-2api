@@ -11,14 +11,14 @@ import { readFileSync } from "node:fs"
 import { MODEL_ALIASES, canonicalModelId, displayModelId, DISPLAY_BY_SLOT } from "../src/context.mjs"
 
 test("数字 ID 按 TABLE 顺序映射到槽位名", () => {
-  assert.equal(canonicalModelId("0"), "main-auto")
+  assert.equal(canonicalModelId("0"), "deepseek-v4.1-flash-external")
   assert.equal(canonicalModelId("7"), "hunyuan-turbos-vision")
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "main-auto", "真实模型名也要归一成槽位")
+  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "deepseek-v4.1-flash-external", "真实模型名也要归一成槽位")
   assert.equal(Object.keys(MODEL_ALIASES).length, 8)
 })
 
 test("真实槽位名 / 未知 ID 原样返回", () => {
-  assert.equal(canonicalModelId("main-auto"), "main-auto")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-external"), "deepseek-v4.1-flash-external")
   assert.equal(canonicalModelId("deepseek-v4-pro-external"), "deepseek-v4-pro-external")
   assert.equal(canonicalModelId("not-a-model"), "not-a-model")
   assert.equal(canonicalModelId(undefined), "")
@@ -30,14 +30,18 @@ test("loader 确实调用了归一函数（改回不调用会 400）", () => {
   assert.match(source, /json\.model = canonical/)
 })
 
+test("旧入口 main-auto 仍能归一（0.2.71 起主槽位改名，老路由不作废）", () => {
+  assert.equal(canonicalModelId("main-auto"), "deepseek-v4.1-flash-external")
+})
+
 test("旧显示名 deepseek-v4-pro-202606 仍能归一（改名不打断已有路由）", () => {
   // 0.2.22 及以前该槽位的展示名就是它；用户路由组里可能还写着这个名字
   assert.equal(canonicalModelId("deepseek-v4-pro-202606"), "deepseek-v4-pro-external")
 })
 
 test("两条 4.1f 条目并存，但归一到不同槽位", () => {
-  // main-auto：显示名 = 实际模型名；防降级条目：同模型、另一条服务端路由（带后缀区分）
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "main-auto")
+  // deepseek-v4.1-flash-external：显示名 = 实际模型名；防降级条目：同模型、另一条服务端路由（带后缀区分）
+  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "deepseek-v4.1-flash-external")
   assert.equal(canonicalModelId("deepseek-v4-1-flash-261017-antidowngrade"), "deepseek-v4-pro-external")
   assert.notEqual(
     canonicalModelId("deepseek-v4-1-flash-261017"),

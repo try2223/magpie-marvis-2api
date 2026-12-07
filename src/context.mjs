@@ -96,15 +96,22 @@ const TABLE = [
   // ⚠ 真实模型 id 不能直接当 `model` 传（会 400 无效模型id），只能填槽位名。
   //
   // 为什么不列 file-auto / computer-auto / browser-auto / app-auto：
-  //   前三个实测**全部**路由到 `deepseek-v4-1-flash-261017`，和 main-auto 一模一样，
-  //   列出来只会在列表里重复 4 条同名模型。main-auto 是主对话槽位，最稳定，留它一个。
+  //   前三个实测**全部**路由到 `deepseek-v4-1-flash-261017`，和主槽位一样，
+  //   列出来只会在列表里重复 4 条同名模型。主槽位现在是 `deepseek-v4.1-flash-external`。
   //
   // 已移除（上游 400 无效模型id / 500 / 空响应，不是我们这边的问题）：
   //   glm-5v-turbo-thinking · claude-opus-4-6-thinking · memory-compress · profile-request-placeholder
   //   kimi-k2.5（500 RPC）· hunyuan-2.0-instruct-20251111（空响应）· venus-vision-llm（→ default）
 
   // ── DeepSeek ────────────────────────────────────────────────
-  ["main-auto", "deepseek-v4-1-flash-261017", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  // ⚠ 2026-12-07 实测（原话：入口路由 vs 真实实例）：
+  //   main-auto                        → 200 返回体 model="default"（只说按默认路由答）
+  //   deepseek-v4.1-flash-external     → 200 返回体 model="deepseek-v4-1-flash-261017"
+  //   deepseek-v4-1-flash-261017       → 400 4130001 无效模型id（它只是展示名）
+  // 所以槽位用 external 这个**真实实例名**，返回体天然是真实模型名 ——
+  // 不再需要把 "default" 改写成展示名，也就不会再有 swapped 误报。
+  // 另：bus_info.model 必须与 body.model 一字不差，否则 403 4100404。
+  ["deepseek-v4.1-flash-external", "deepseek-v4-1-flash-261017", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   // ⚠ 2026-11-13 实测：`deepseek-v4-pro-external` 回的是 `deepseek-v4-1-flash-261017`，
   //   不是名字暗示的 pro —— 显示名跟着实际值走，并加后缀与上面的 main-auto 区分。
   //   留这条的理由：auto 家族（main-auto / file-auto / computer-auto / browser-auto）
@@ -230,6 +237,10 @@ export const DISPLAY_BY_SLOT = Object.freeze(
  * 不归一就会被原样发给上游，回 `400 无效模型id`，等于升级即打断在用的路由。
  */
 const LEGACY_DISPLAY_ALIASES = Object.freeze({
+  // 0.2.71 起主槽位从 main-auto 换成 deepseek-v4.1-flash-external。
+  // 老配置 / 别人的路由组里写 marvis/main-auto 时归一到新槽位，
+  // 否则会走入口路由、返回体是 "default"，又回到 swapped 误报。
+  "main-auto": "deepseek-v4.1-flash-external",
   "deepseek-v4-pro-202606": "deepseek-v4-pro-external",
   // 0.2.23 / 0.2.24 用过的带中文后缀的显示名。0.2.25 换成纯 ASCII（见 TABLE 里的注释），
   // 已经写好它的路由组不能因此 400。
@@ -386,4 +397,4 @@ export function providerModels() {
 }
 
 /** 默认模型（magpie 路由的兜底） */
-export const DEFAULT_MODEL = "main-auto"
+export const DEFAULT_MODEL = "deepseek-v4.1-flash-external"

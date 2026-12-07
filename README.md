@@ -20,8 +20,8 @@ OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 ```bash
 # ① 装插件（zip 解开的目录最稳；npm 未发布时用 github:）
-unzip magpie-marvis-2api-0.2.70.zip -d ~/magpie-marvis-2api-0.2.70
-magpie plugin add ~/magpie-marvis-2api-0.2.70
+unzip magpie-marvis-2api-0.2.71.zip -d ~/magpie-marvis-2api-0.2.71
+magpie plugin add ~/magpie-marvis-2api-0.2.71
 
 # ② 出票：Windows 把客户端 4 个文件放进 <插件目录>/native/；
 #    Linux 起一个出票服务（examples/uskey-service/），再设
@@ -97,7 +97,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ```bash
 magpie plugin add magpie-marvis-2api                       # npm（若已发布）
 magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
-magpie plugin add ./magpie-marvis-2api-0.2.70            # 下载 Release 里的 zip 解开后指向这个目录
+magpie plugin add ./magpie-marvis-2api-0.2.71            # 下载 Release 里的 zip 解开后指向这个目录
 ```
 
 装完登录。命令行：
@@ -181,6 +181,33 @@ magpie accounts                   # ● 在岗  ○ 待命（前面的用完自�
 见 [docs/install.md](./docs/install.md)（装插件 → 配出票 → 登录 → 验证的完整流程）与
 [docs/uskey-service.md](./docs/uskey-service.md)（出票服务接口与三条落地路径），
 仓库里带了一份可直接用的参考实现 `examples/uskey-service/`。
+
+## 模型命名：入口名 vs 真实实例名
+
+腾讯内部给同一个模型准备了几个名字，**只有一部分能当 `model` 传**。2026-12-07 实测：
+
+| 传给上游的 `model` | 结果 | 返回体里的 `model` |
+|---|---|---|
+| `deepseek-v4.1-flash-external` | 200 | `deepseek-v4-1-flash-261017` |
+| `deepseek-v4-pro-external` | 200 | `deepseek-v4-1-flash-261017` |
+| `main-auto`（入口路由） | 200 | **`default`** |
+| `hy3-preview-agent` | 200 | `deepseek-v4-flash-ga-260731` |
+| `hy3-preview-agent-real` | 200 | `hy4-flash` |
+| `hunyuan-turbos-vision` | 200 | `HY-Vision-2.0-instruct` |
+| `deepseek-v4-1-flash-261017` | **400** | `4130001 无效模型id` |
+| `deepseek-v4-flash-ga-260731` | **400** | `4130001 无效模型id` |
+
+三条要点：
+
+1. **带连字符的 `deepseek-v4-1-flash-261017` 只是展示名**，拿去当 `model` 会 400。
+   可传的是**带点号的** `deepseek-v4.1-flash-external`。
+2. **`main-auto` 是入口路由**，它只回 `"default"` —— 光看响应看不出实际跑的是什么。
+3. **`bus_info` 里的 `model` 必须和请求体的 `model` 一字不差**，否则 403 `4100404`。
+   插件已经保证这一点；手工拼请求的人容易踩。
+
+本插件 0.2.71 起把主槽位从 `main-auto` 换成 `deepseek-v4.1-flash-external`：
+返回体天然就是真实模型名，不再需要改写 `"default"`，也不会再有 swapped 误报。
+老配置里写 `marvis/main-auto` 的会自动归一到新槽位。
 
 ## 首行改写（供应商卡片里的两个开关）
 

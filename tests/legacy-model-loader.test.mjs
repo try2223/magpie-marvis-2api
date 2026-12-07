@@ -10,7 +10,7 @@
 //   · 其余模型（含 TABLE 外的旧真实槽位、随手编的 ID）一律出网，由上游响应决定；
 //   · 上游 `4130001` / `无效模型id` → 模型级 404（此时 fetch 已经是 1 次：真的问过上游）；
 //   · `5104002` 是 RPC 故障，**不**做全局 404 映射；
-//   · TABLE 8 条 + 旧数字下标 0..7 不回归；`main-auto` 仍是内部槽位，显示名不变。
+//   · TABLE 8 条 + 旧数字下标 0..7 不回归；`deepseek-v4.1-flash-external` 仍是内部槽位，显示名不变。
 //   · denylist 判定对首尾空白 / 大小写不敏感：`"kimi-k2.5 "` / `"Kimi-K2.5"` 这类
 //     手工配置写法同样本地 404、fetch 0（`isUnavailableModel` 先 trim + toLowerCase）。
 //
@@ -217,14 +217,14 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 })
 
 // ─────────────────────────────────────────────────────────────
-// ④ TABLE 8 条 + 旧数字 0..7 不回归；main-auto 仍是内部槽位
+// ④ TABLE 8 条 + 旧数字 0..7 不回归；deepseek-v4.1-flash-external 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
 test("TABLE 8 条槽位 / 显示名 / 旧下标 0..7 全部放行且出网（不可用名单除外）", async () => {
   assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
   assert.equal(Object.keys(MODEL_ALIASES).length, 8)
-  assert.equal(DEFAULT_MODEL, "main-auto", "main-auto 仍是内部槽位")
-  assert.notEqual(DISPLAY_BY_SLOT["main-auto"], "main-auto", "卡片显示名仍是真实模型名")
+  assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external 仍是内部槽位")
+  assert.notEqual(DISPLAY_BY_SLOT["deepseek-v4.1-flash-external"], "deepseek-v4.1-flash-external", "卡片显示名仍是真实模型名")
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
@@ -259,7 +259,7 @@ test("TABLE 8 条槽位 / 显示名 / 旧下标 0..7 全部放行且出网（不
 test("上游 5104002 RPC 500 原样透出（不全局映射成 404）", async () => {
   const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
   try {
-    const req = requestFor("main-auto", false)
+    const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(s.calls.length, 1)
     assert.equal(res.status, 500, "5104002 是 RPC 故障，不能当模型失效")

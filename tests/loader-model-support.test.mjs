@@ -10,7 +10,7 @@
 //     `computer-auto` / `browser-auto` 等旧真实槽位上游仍然 200，必须继续出网。
 //   · 命中名单 → **本地** 404 `model_unavailable`，一次 fetch 都不发，绝不静默 fallback 到默认模型。
 //   · TABLE 外的其他模型（含随手编的 ID）一律出网，由上游响应决定。
-//   · `main-auto` 作为内部上游槽位继续可用（兼容旧路由），但卡片显示名仍是真实模型名。
+//   · `deepseek-v4.1-flash-external` 作为内部上游槽位继续可用（兼容旧路由），但卡片显示名仍是真实模型名。
 //   · 上游 `4130001` / `无效模型id` 归入模型级 404；`5104002` **不**做全局 404 映射
 //     （那是 RPC 故障，映射成 404 会把能用的模型/账号误标成失效）。
 //
@@ -164,43 +164,43 @@ test("TABLE 外其他模型不本地拦截：出网 1 次，由上游 4130001 �
 // ② 合法模型仍然按原路径：显示名 / 旧下标 / 槽位名 → 槽位 → 出网
 // ─────────────────────────────────────────────────────────────
 
-test("显示名 deepseek-v4-1-flash-261017 → 归一成 main-auto 后正常出网", async () => {
+test("显示名 deepseek-v4-1-flash-261017 → 归一成 deepseek-v4.1-flash-external 后正常出网", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("deepseek-v4-1-flash-261017", true)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 1, "合法模型必须正常出网")
-    assert.equal(JSON.parse(s.calls[0].init.body).model, "main-auto", "上游只认槽位名")
+    assert.equal(JSON.parse(s.calls[0].init.body).model, "deepseek-v4.1-flash-external", "上游只认槽位名")
   } finally {
     s.restore()
   }
 })
 
-test("旧数字下标 0 → main-auto 正常出网（旧路由不作废）", async () => {
+test("旧数字下标 0 → deepseek-v4.1-flash-external 正常出网（旧路由不作废）", async () => {
   const s = stubFetch(() => upstreamOk())
   try {
     const req = requestFor("0", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 1)
-    assert.equal(JSON.parse(s.calls[0].init.body).model, "main-auto")
+    assert.equal(JSON.parse(s.calls[0].init.body).model, "deepseek-v4.1-flash-external")
   } finally {
     s.restore()
   }
 })
 
-test("内部槽位 main-auto 本身仍被接受（兼容），但显示名不是 main-auto", async () => {
-  assert.equal(DEFAULT_MODEL, "main-auto")
-  assert.notEqual(DISPLAY_BY_SLOT["main-auto"], "main-auto", "卡片显示名必须是真实模型名")
+test("内部槽位 deepseek-v4.1-flash-external 本身仍被接受（兼容），但显示名不是 deepseek-v4.1-flash-external", async () => {
+  assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-external")
+  assert.notEqual(DISPLAY_BY_SLOT["deepseek-v4.1-flash-external"], "deepseek-v4.1-flash-external", "卡片显示名必须是真实模型名")
 
   const s = stubFetch(() => upstreamOk())
   try {
-    const req = requestFor("main-auto", false)
+    const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.equal(s.calls.length, 1)
-    assert.equal(JSON.parse(s.calls[0].init.body).model, "main-auto")
+    assert.equal(JSON.parse(s.calls[0].init.body).model, "deepseek-v4.1-flash-external")
   } finally {
     s.restore()
   }
@@ -282,7 +282,7 @@ test("4100404 风控 → 503 risk_blocked，文案要说清「换账号没用、
 test("上游 4130001（无效模型id）→ 404 model_unavailable，不打死账号", async () => {
   const s = stubFetch(() => upstreamError(400, { code: 4130001, msg: "invalid request" }))
   try {
-    const req = requestFor("main-auto", false)
+    const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(s.calls.length, 1, "这是上游返回的分类，必须真的请求过上游")
     assert.equal(res.status, 404)
@@ -296,7 +296,7 @@ test("上游 4130001（无效模型id）→ 404 model_unavailable，不打死账
 test("上游只说「无效模型id」没有业务码时也归入 404", async () => {
   const s = stubFetch(() => upstreamError(400, { error: { message: "无效模型id: xxx" } }))
   try {
-    const req = requestFor("main-auto", false)
+    const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(res.status, 404)
     assert.equal((await res.json()).error.code, "model_unavailable")
@@ -308,7 +308,7 @@ test("上游只说「无效模型id」没有业务码时也归入 404", async ()
 test("上游 5104002 RPC 500 原样透出（不全局映射成 404）", async () => {
   const s = stubFetch(() => upstreamError(500, { code: 5104002, msg: "RPC error" }))
   try {
-    const req = requestFor("main-auto", false)
+    const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
     assert.equal(s.calls.length, 1)
     assert.equal(res.status, 500, "5104002 是 RPC 故障，不能当模型失效")

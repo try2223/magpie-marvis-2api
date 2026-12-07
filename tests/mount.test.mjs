@@ -198,7 +198,7 @@ test("config() 合并：用户改过的值优先，插件只补缺", async () =>
   const { staticModels } = await import("../src/context.mjs")
   const defaults = staticModels()
 
-  // 用户把 main-auto 的上下文改成 2M，并删掉了 hunyuan-turbos-vision
+  // 用户把 deepseek-v4.1-flash-external 的上下文改成 2M，并删掉了 hunyuan-turbos-vision
   const user = Object.fromEntries(
     Object.entries(defaults)
       .filter(([id]) => id !== "HY-Vision-2.0-instruct")
@@ -224,7 +224,7 @@ test("config() 已有 provider 时不重置用户配置", async () => {
         api: "https://custom.example.com/v1",
         models: [
           {
-            id: "main-auto",
+            id: "deepseek-v4.1-flash-external",
             name: "我的 V4.1 Flash",
             limit: { context: 2_000_000, output: 64_000 },
             modalities: { input: ["text"], output: ["text"] },
@@ -243,5 +243,5 @@ test("config() 已有 provider 时不重置用户配置", async () => {
   assert.equal(p.models["deepseek-v4-1-flash-261017"].limit.context, 2_000_000, "上下文不能被我覆盖")
   assert.equal(p.models["deepseek-v4-1-flash-261017"].name, "我的 V4.1 Flash")
   assert.equal(p.models["deepseek-v4-1-flash-261017"].id, "deepseek-v4-1-flash-261017")
-  assert.equal(p.models["deepseek-v4-1-flash-261017"].apiId, "main-auto", "apiId 保留上游槽位名")
+  assert.equal(p.models["deepseek-v4-1-flash-261017"].apiId, "deepseek-v4.1-flash-external", "apiId 保留上游槽位名")
 })
