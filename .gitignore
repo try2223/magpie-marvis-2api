@@ -10,3 +10,7 @@ kifu/
 
 # 临时实测脚本（含真实凭据的探针，绝不进仓库）
 tmp/
+
+# Python 字节码（参考出票服务是 Python）
+__pycache__/
+*.pyc

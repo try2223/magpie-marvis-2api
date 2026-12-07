@@ -116,6 +116,10 @@ export MARVIS_USKEY_URL=http://127.0.0.1:4617/uskey
 - **登录态 30 天**：`refresh` 会**成对轮换** token，旧的立刻失效。插件已经串行化了刷新
   （同账号同时只允许一次），但如果你在 Marvis 客户端里也登录同一个号，两边会互相打掉。
 - **跨平台**：出票服务可在 Linux 上用 qemu 实现（见上节），「从本机 Marvis 导入」这条登录路仅在 Windows 可用。
+
+出票服务怎么搭（含 Windows 直连 native/、Linux 用 qemu 跑安卓库、qimei36 怎么取）：
+见 [docs/uskey-service.md](./docs/uskey-service.md)，仓库里带了一份可直接用的参考实现
+`examples/uskey-service/`。
 - **`/v1/chat/completions` 不需要 UAL 签名**：那是 `/v3/*` 业务接口的事。把签名头加到模型
   网关上会从 `403 风控` 变成 `401 登录态过期`。
 
