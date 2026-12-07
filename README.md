@@ -20,8 +20,8 @@ OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 ```bash
 # ① 装插件（zip 解开的目录最稳；npm 未发布时用 github:）
-unzip magpie-marvis-2api-0.2.65.zip -d ~/magpie-marvis-2api-0.2.65
-magpie plugin add ~/magpie-marvis-2api-0.2.65
+unzip magpie-marvis-2api-0.2.66.zip -d ~/magpie-marvis-2api-0.2.66
+magpie plugin add ~/magpie-marvis-2api-0.2.66
 
 # ② 出票：Windows 把客户端 4 个文件放进 <插件目录>/native/；
 #    Linux 起一个出票服务（examples/uskey-service/），再设
@@ -97,7 +97,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ```bash
 magpie plugin add magpie-marvis-2api                       # npm（若已发布）
 magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
-magpie plugin add ./magpie-marvis-2api-0.2.65            # 下载 Release 里的 zip 解开后指向这个目录
+magpie plugin add ./magpie-marvis-2api-0.2.66            # 下载 Release 里的 zip 解开后指向这个目录
 ```
 
 装完登录。命令行：
@@ -166,8 +166,16 @@ magpie accounts                   # ● 在岗  ○ 待命（前面的用完自�
 - **一个 qimei36 只给一台机器用**：两台同时用会互相踩，表现是「刚还能用，突然所有请求 403」。
 - **`/v1/chat/completions` 不需要 UAL 签名**：那是 `/v3/*` 业务接口的事。把签名头加到模型
   网关上会从 `403 风控` 变成 `401 登录态过期`。
-- **Claude / GPT 槽位可能回落到 DeepSeek**：那三个 ID 来自客户端注册表，上游实际回什么要看
-  响应体的 `model` 字段（可用 `scripts/probe-served-model.mjs` 核对）。
+- **模型槽位与实际模型不总是一一对应**（实测，2026-12-07 免费号）：
+  - `deepseek-v4-1-flash-261017` / `hy3` / `HY-Vision-2.0-instruct` 正常；
+    `hy3` 槽位背后实际跑的是 `hy4-flash` —— 插件会把响应体的 `model` 原样透传，
+      路由记录里因此会显示「实际 hy4-flash」，这是真实情况，不是 bug
+  - `claude-sonnet-4-6` / `claude-opus-4-6` / `gpt-5.4` 在免费号上回
+    `4130001 无效模型id`，插件翻成 `404 model_unavailable`，magpie 会搁置该模型；
+      有权限的套餐应该能用，但本仓库没有验证过
+- **响应体里的 `"model":"default"` 会被改写成请求的模型名**：上游只对「按默认路由答」的请求
+  回这个占位符，宿主拿它和请求名一比会误报「被换了模型」。插件只替换这一种字面量，
+  其他模型名一律原样透传（不掩盖真实信号）。
 
 出票服务怎么搭（含 Windows 直连 native/、Linux 用 qemu 跑安卓库、qimei36 怎么取）：
 见 [docs/install.md](./docs/install.md)（装插件 → 配出票 → 登录 → 验证的完整流程）与

@@ -571,6 +571,9 @@ export function loaderHook(input, options = {}) {
           // deepseek-v4-1-flash-261017，实际发给上游的是槽位 main-auto，
           // 上游回的 model 又是 "default" —— 三种名字混在一起，宿主会误判成「换了模型」。
           const wire = (requestJson && typeof requestJson.model === "string" && requestJson.model) || null
+          // ⚠ 上游对同一槽位回的 `model` 可能是另一个真实模型名（例：hy3 槽位实测回
+          // `hy4-flash`），也可能是不含模型信息的占位符（`"default"`）。后者才需要回显，
+          // 前者是**真实信号**（说明这个槽位背后换了模型），必须原样透传，不能被我们抹掉。
           const shown = wire ? (DISPLAY_BY_SLOT[wire] ?? canonicalModelId(wire)) : null
           return echoRequestedModel(normalizeStreaming(response), shown || wire)
         }
