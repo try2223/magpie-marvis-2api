@@ -619,6 +619,18 @@ export function loaderHook(input, options = {}) {
           }
           return errorResponse(403, "content_filtered", CONTENT_FILTER_HINT)
         }
+        // 上游「输入太长」：**必须转成 5xx**，否则宿主把它当客户端错误直接回给对话，
+        // 不会换下一家。实测同一份 49 万 tokens 的请求，上一发 200、这一发
+        // `400 max input token error`，说明上限是按后端节点浮动的，不是固定窗口 ——
+        // 所以正确的处理是「这家这发接不住，换一家」，而不是报错给用户。
+        if (/max\s*input\s*token|3000100/i.test(text)) {
+          return errorResponse(
+            502,
+            "context_overflow",
+            "Marvis 这一发拒收（max input token error，按后端节点浮动，非固定窗口）；"
+              + "已交给宿主换下一个 provider。原始返回：" + text.slice(0, 200),
+          )
+        }
         // 其余原样透出
         return new Response(text || null, {
           status: response.status,
