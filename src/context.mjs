@@ -261,6 +261,10 @@ export const UNAVAILABLE_MODEL_IDS = Object.freeze(
     // 反复探测它们。有权限的套餐把它们从这里删掉即可恢复。
     "claude-sonnet-4-6",
     "claude-opus-4-6",
+    // ⚠ 槽位名和显示名都要列：`isUnavailableModel()` 拿到的是**归一后的槽位名**
+    //   （`canonicalModelId("gpt-5.4-2026-03-05")` → `"gpt-5.4"`），
+    //   而 `providerModels()` 过滤用的是显示名。只写一个会漏。
+    "gpt-5.4",
     "gpt-5.4-2026-03-05",
   ].map((id) => id.trim().toLowerCase()),
 )
