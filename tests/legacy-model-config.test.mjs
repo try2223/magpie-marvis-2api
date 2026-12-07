@@ -100,7 +100,11 @@ test("数组形态：末尾的 app-auto 保留，不被丢弃", () => {
 // ── 3. 不可用 denylist 仍然生效 ───────────────────────────────────
 
 test("denylist：对象形态的 kimi-k2.5 仍被删除", () => {
-  assert.deepEqual([...UNAVAILABLE_MODEL_IDS], ["kimi-k2.5"], "denylist 当前只有 kimi-k2.5")
+  assert.ok(UNAVAILABLE_MODEL_IDS.includes("kimi-k2.5"), "denylist 必须含 kimi-k2.5")
+  // 2026-12-07 起名单里还有免费号 4130001 的三个槽位，见 context.mjs 的注释
+  for (const extra of ["claude-sonnet-4-6", "claude-opus-4-6", "gpt-5.4-2026-03-05"]) {
+    assert.ok(UNAVAILABLE_MODEL_IDS.includes(extra), `denylist 必须含 ${extra}`)
+  }
   const user = { ...defaults, "kimi-k2.5": legacyModel("kimi-k2.5", 128_000) }
   const merged = mergeModels(defaults, user)
 
@@ -188,12 +192,14 @@ test("mergeModels 输出里 main-auto 只允许出现在 apiId", () => {
   assert.equal(merged["deepseek-v4-1-flash-261017"].apiId, "main-auto", "apiId 才允许是槽位名")
 })
 
-test("staticModels() / providerModels() 仍只有 8 个真实显示模型且 main-auto 不可见", () => {
+test("staticModels() / providerModels() 只声明可用模型且 main-auto 不可见", () => {
   const statics = staticModels()
   const providers = providerModels()
-  assert.equal(Object.keys(statics).length, 8, "对外静态目录仍是 8 条")
-  assert.equal(Object.keys(providers).length, 8, "provider 模型目录仍是 8 条")
-  assert.deepEqual(Object.keys(statics).sort(), defaultKeys)
+  // 不可用名单里的条目不对外声明（免费号 4130001 的三个），TABLE 本身仍是 8 条
+  const expect = defaultKeys.filter((k) => !UNAVAILABLE_MODEL_IDS.includes(String(k).trim().toLowerCase()))
+  assert.equal(Object.keys(statics).length, expect.length, "对外静态目录与可用模型数一致")
+  assert.equal(Object.keys(providers).length, expect.length, "provider 模型目录与可用模型数一致")
+  assert.deepEqual(Object.keys(statics).sort(), [...expect].sort())
 
   for (const [key, model] of [...Object.entries(statics), ...Object.entries(providers)]) {
     assert.notEqual(key, "main-auto")

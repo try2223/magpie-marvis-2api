@@ -20,7 +20,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import { loaderHook, DEFAULT_MODEL } from "../src/hooks/loader.mjs"
-import { DISPLAY_BY_SLOT, MODEL_ALIASES } from "../src/context.mjs"
+import { DISPLAY_BY_SLOT, MODEL_ALIASES, UNAVAILABLE_MODEL_IDS } from "../src/context.mjs"
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 
@@ -206,15 +206,19 @@ test("内部槽位 main-auto 本身仍被接受（兼容），但显示名不是
   }
 })
 
-test("TABLE 里 8 条槽位 / 显示名 / 旧下标全部放行（当前正常的 8 个模型不许被闸掉）", async () => {
+test("TABLE 里可用的槽位 / 显示名 / 旧下标全部放行（不许被闸掉）", async () => {
   assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
   assert.equal(Object.keys(MODEL_ALIASES).length, 8)
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
+    // 不可用名单（免费号 4130001 的那几个）本来就要在本地 404，不属于「应放行」
+    if (UNAVAILABLE_MODEL_IDS.includes(String(display).trim().toLowerCase())) continue
     cases.push([slot, slot], [display, slot])
   }
   for (const [index, slot] of Object.entries(MODEL_ALIASES)) {
+    const display = DISPLAY_BY_SLOT[slot]
+    if (UNAVAILABLE_MODEL_IDS.includes(String(display).trim().toLowerCase())) continue
     cases.push([index, slot])
   }
 

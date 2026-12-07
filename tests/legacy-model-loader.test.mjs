@@ -22,7 +22,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import { loaderHook, DEFAULT_MODEL } from "../src/hooks/loader.mjs"
-import { DISPLAY_BY_SLOT, MODEL_ALIASES } from "../src/context.mjs"
+import { DISPLAY_BY_SLOT, MODEL_ALIASES, UNAVAILABLE_MODEL_IDS } from "../src/context.mjs"
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 
@@ -220,7 +220,7 @@ test("上游只说「无效模型id」没有业务码时也归入 404（fetch �
 // ④ TABLE 8 条 + 旧数字 0..7 不回归；main-auto 仍是内部槽位
 // ─────────────────────────────────────────────────────────────
 
-test("TABLE 8 条槽位 / 显示名 / 旧下标 0..7 全部放行且出网", async () => {
+test("TABLE 8 条槽位 / 显示名 / 旧下标 0..7 全部放行且出网（不可用名单除外）", async () => {
   assert.equal(Object.keys(DISPLAY_BY_SLOT).length, 8)
   assert.equal(Object.keys(MODEL_ALIASES).length, 8)
   assert.equal(DEFAULT_MODEL, "main-auto", "main-auto 仍是内部槽位")
@@ -228,9 +228,13 @@ test("TABLE 8 条槽位 / 显示名 / 旧下标 0..7 全部放行且出网", asy
 
   const cases = []
   for (const [slot, display] of Object.entries(DISPLAY_BY_SLOT)) {
+    // 不可用名单（免费号 4130001 的那几个）本来就要在本地 404，不属于「应放行」
+    if (UNAVAILABLE_MODEL_IDS.includes(String(display).trim().toLowerCase())) continue
     cases.push([slot, slot], [display, slot])
   }
   for (const [index, slot] of Object.entries(MODEL_ALIASES)) {
+    const display = DISPLAY_BY_SLOT[slot]
+    if (UNAVAILABLE_MODEL_IDS.includes(String(display).trim().toLowerCase())) continue
     cases.push([index, slot])
   }
 

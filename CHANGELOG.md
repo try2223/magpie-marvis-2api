@@ -3,6 +3,19 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.69 — 2026-12-07
+
+**改（免费号用不了的三个槽位不再对外声明）**
+
+- `claude-sonnet-4-6` / `claude-opus-4-6` / `gpt-5.4` 在免费号上回 `4130001 无效模型id`，
+  列在模型目录里只会让人误选。现在加进不可用名单：**不对外声明**（`/v1/models` 看不到），
+  且本地直接 404（不出网、不浪费请求、不让宿主反复探测）
+- `staticModels()` 与 `providerModels()` 两个目录都过滤，行为一致
+- `TABLE` 与 `MODEL_ALIASES` 不动，数字下标映射保持完整，旧路由配置不受影响
+- 有权限的套餐：把这三个从 `src/context.mjs` 的 `UNAVAILABLE_MODEL_IDS` 里删掉即可恢复
+- 对外声明从 8 个变成 5 个：`deepseek-v4-1-flash-261017`、`…-antidowngrade`、
+  `deepseek-v4-flash-ga-260731`、`hy3`、`HY-Vision-2.0-instruct`
+
 ## 0.2.68 — 2026-12-07
 
 **文档（补 400 / 502 的读法）**

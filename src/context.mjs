@@ -253,7 +253,17 @@ export function canonicalModelId(model) {
 }
 
 /** 已确认会持续失败、必须在本地拦截的模型 ID；其他旧槽位仍由上游判定。 */
-export const UNAVAILABLE_MODEL_IDS = Object.freeze(["kimi-k2.5"].map((id) => id.trim().toLowerCase()))
+export const UNAVAILABLE_MODEL_IDS = Object.freeze(
+  [
+    "kimi-k2.5",
+    // 2026-12-07 实测：免费号对这三个槽位一律回 `4130001 无效模型id`。
+    // 列在这里会在本地直接 404 —— 不出网、不浪费一次请求，也不会让 magpie
+    // 反复探测它们。有权限的套餐把它们从这里删掉即可恢复。
+    "claude-sonnet-4-6",
+    "claude-opus-4-6",
+    "gpt-5.4-2026-03-05",
+  ].map((id) => id.trim().toLowerCase()),
+)
 
 /**
  * 模型是否属于明确的不可用名单。
@@ -304,6 +314,8 @@ export function staticModels() {
   /** @type {Record<string, any>} */
   const out = {}
   for (const [slot, name, context, cap] of TABLE) {
+    // 与 providerModels 一致：不可用名单里的模型不对外声明（免费号 4130001 的那几个）
+    if (UNAVAILABLE_MODEL_IDS.includes(String(name).trim().toLowerCase())) continue
     out[name] = {
       id: name,
       apiId: slot,
@@ -340,6 +352,9 @@ export function providerModels() {
   /** @type {Record<string, any>} */
   const out = {}
   for (const [slot, name, context, cap] of TABLE) {
+    // 不可用名单（免费号 4130001 的那三个）不对外声明 —— 否则用户会在列表里
+    // 选到它们，再被本地 404。TABLE 本身不动，`MODEL_ALIASES` 的数字下标因此不受影响。
+    if (UNAVAILABLE_MODEL_IDS.includes(String(name).trim().toLowerCase())) continue
     out[name] = {
       id: name,
       name,
