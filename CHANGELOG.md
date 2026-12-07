@@ -3,6 +3,17 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.60 — 2026-12-07
+
+**改（提供可直接下载的成品包）**
+
+- 包名改为 `magpie-marvis-2api`（npm 上 `magpie-marvis` 已被上游占用），
+  `registry-entry.json` 与发布脚本同步
+- Release 现在附两个成品包：`magpie-marvis-2api-<版本>.zip`（解开后直接
+  `magpie plugin add <目录>`，不需要 git 与 npm）和 `npm pack` 的 `.tgz`
+- 未配置 `NPM_TOKEN` 时 npm 步骤只记警告、不再让发版变红；成品包由 zip/tgz 提供
+- README 安装说明列出三种方式：npm / `github:` / 本地 zip 目录
+
 ## 0.2.59 — 2026-12-07
 
 **修（对话一律 4100404：uskey 是随机字节，上游 11-17 起要求现算）**
