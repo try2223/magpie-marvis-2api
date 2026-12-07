@@ -20,8 +20,8 @@ OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 ```bash
 # ① 装插件（zip 解开的目录最稳；npm 未发布时用 github:）
-unzip magpie-marvis-2api-0.2.64.zip -d ~/magpie-marvis-2api-0.2.64
-magpie plugin add ~/magpie-marvis-2api-0.2.64
+unzip magpie-marvis-2api-0.2.65.zip -d ~/magpie-marvis-2api-0.2.65
+magpie plugin add ~/magpie-marvis-2api-0.2.65
 
 # ② 出票：Windows 把客户端 4 个文件放进 <插件目录>/native/；
 #    Linux 起一个出票服务（examples/uskey-service/），再设
@@ -97,7 +97,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ```bash
 magpie plugin add magpie-marvis-2api                       # npm（若已发布）
 magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
-magpie plugin add ./magpie-marvis-2api-0.2.64            # 下载 Release 里的 zip 解开后指向这个目录
+magpie plugin add ./magpie-marvis-2api-0.2.65            # 下载 Release 里的 zip 解开后指向这个目录
 ```
 
 装完登录。命令行：

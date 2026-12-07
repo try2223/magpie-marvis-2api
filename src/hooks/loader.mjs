@@ -567,9 +567,12 @@ export function loaderHook(input, options = {}) {
         }
 
         if (response.ok) {
-          const requested = (requestJson && typeof requestJson.model === "string" && requestJson.model)
-            || null
-          return echoRequestedModel(normalizeStreaming(response), requested)
+          // 回显**展示名**而不是线上槽位名：插件对外声明的 id 是
+          // deepseek-v4-1-flash-261017，实际发给上游的是槽位 main-auto，
+          // 上游回的 model 又是 "default" —— 三种名字混在一起，宿主会误判成「换了模型」。
+          const wire = (requestJson && typeof requestJson.model === "string" && requestJson.model) || null
+          const shown = wire ? (DISPLAY_BY_SLOT[wire] ?? canonicalModelId(wire)) : null
+          return echoRequestedModel(normalizeStreaming(response), shown || wire)
         }
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
