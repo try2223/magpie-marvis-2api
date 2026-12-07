@@ -1,5 +1,20 @@
 # 更新记录
 
+## 0.2.72 — 2026-12-07
+
+### 修 bus_info.model 与请求体不一致
+
+上游对 `bus_info.model` 和请求体 `model` 做一致性校验，不一致直接 403 `4100404`。
+
+0.2.71 把主槽位改成 `deepseek-v4.1-flash-external` 后，`requestIdentity()` 仍然读
+**未归一**的原始 `body.model`，于是出现 `body=v4.1-flash-external / bus=main-auto`
+的组合 —— 实测 `marvis/main-auto` 稳定 403。
+
+- `requestIdentity()` 的 model 改成 `canonicalModelId(model)`，与最终发出的请求体一致
+- 兜底默认值从硬编码 `"main-auto"` 改为 `DEFAULT_MODEL`
+- 加一条回归锁：bus_info 的 model 必须等于请求体 model
+
+
 ## 0.2.71 — 2026-12-07
 
 ### 改为原生实例名（不再走入口路由）

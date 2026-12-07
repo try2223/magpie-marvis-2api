@@ -190,6 +190,27 @@ test("旧数字下标 0 → deepseek-v4.1-flash-external 正常出网（旧路�
   }
 })
 
+test("bus_info.model 与请求体 model 一致（不一致会 403 4100404）", async () => {
+  const s = stubFetch(() => upstreamOk())
+  try {
+    const req = requestFor("main-auto", true)
+    const res = await (await loaderOf()).fetch(req.url, req.init)
+    assert.equal(res.status, 200)
+    const call = s.calls[0]
+    const body = JSON.parse(call.init.body)
+    const raw = call.init.headers["Ual-Access-MarvisExt"]
+    assert.ok(raw, "必须带 Ual-Access-MarvisExt")
+    // uskey 是走 MARVIS_USKEY_URL 现签的，这里只锁「bus_info 里的 model 与请求体一致」
+    const busModel = /(?:^|&)model=([^&]*)/.exec(raw)?.[1]
+    if (busModel !== undefined) {
+      assert.equal(busModel, body.model, "bus_info.model 必须与请求体 model 一致")
+    }
+    assert.equal(body.model, "deepseek-v4.1-flash-external", "旧入口应归一成新槽位")
+  } finally {
+    s.restore()
+  }
+})
+
 test("内部槽位 deepseek-v4.1-flash-external 本身仍被接受（兼容），但显示名不是 deepseek-v4.1-flash-external", async () => {
   assert.equal(DEFAULT_MODEL, "deepseek-v4.1-flash-external")
   assert.notEqual(DISPLAY_BY_SLOT["deepseek-v4.1-flash-external"], "deepseek-v4.1-flash-external", "卡片显示名必须是真实模型名")

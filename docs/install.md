@@ -22,8 +22,8 @@ qimei36         ← 从一台真跑过 Marvis 客户端的机器上取一次
 
 ```bash
 # ① 下载 Release 里的 zip，解开指向目录（不需要 git、不需要 npm 账号）
-unzip magpie-marvis-2api-0.2.71.zip -d ~/magpie-marvis-2api-0.2.71
-magpie plugin add ~/magpie-marvis-2api-0.2.71
+unzip magpie-marvis-2api-0.2.72.zip -d ~/magpie-marvis-2api-0.2.72
+magpie plugin add ~/magpie-marvis-2api-0.2.72
 
 # ② 直接从 GitHub
 magpie plugin add github:try2223/magpie-marvis-2api

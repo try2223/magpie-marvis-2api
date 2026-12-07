@@ -649,7 +649,7 @@ import { randomUUID } from "node:crypto"
  * uskey 的 bus_info 要用它，所以每次请求都必须重算，不能复用。
  */
 function requestIdentity(init) {
-  let model = "main-auto"
+  let model = DEFAULT_MODEL
   try {
     const raw = init?.body
     const text = typeof raw === "string" ? raw : ""
@@ -666,6 +666,11 @@ function requestIdentity(init) {
     agentTag: "main",
     conversationId: id,
     responseId: "resp_" + id,
-    model,
+    // ⚠ 必须归一：这个值会进 `Ual-Access-MarvisExt` 里的 bus_info，
+    //   而上游要求 **bus_info.model 与请求体 model 一字不差**，否则 403 4100404。
+    //   请求体的 model 在下面会被 `canonicalModelId()` 替换（如 main-auto →
+    //   deepseek-v4.1-flash-external），这里不跟着归一就会对不上：
+    //   实测 `marvis/main-auto` 稳定 403，正是这个原因。
+    model: canonicalModelId(model),
   }
 }
