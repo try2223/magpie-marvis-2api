@@ -20,8 +20,8 @@ OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 ```bash
 # ① 装插件（zip 解开的目录最稳；npm 未发布时用 github:）
-unzip magpie-marvis-2api-0.2.72.zip -d ~/magpie-marvis-2api-0.2.72
-magpie plugin add ~/magpie-marvis-2api-0.2.72
+unzip magpie-marvis-2api-0.2.73.zip -d ~/magpie-marvis-2api-0.2.73
+magpie plugin add ~/magpie-marvis-2api-0.2.73
 
 # ② 出票：Windows 把客户端 4 个文件放进 <插件目录>/native/；
 #    Linux 起一个出票服务（examples/uskey-service/），再设
@@ -97,7 +97,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ```bash
 magpie plugin add magpie-marvis-2api                       # npm（若已发布）
 magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
-magpie plugin add ./magpie-marvis-2api-0.2.72            # 下载 Release 里的 zip 解开后指向这个目录
+magpie plugin add ./magpie-marvis-2api-0.2.73            # 下载 Release 里的 zip 解开后指向这个目录
 ```
 
 装完登录。命令行：
@@ -186,16 +186,20 @@ magpie accounts                   # ● 在岗  ○ 待命（前面的用完自�
 
 腾讯内部给同一个模型准备了几个名字，**只有一部分能当 `model` 传**。2026-12-07 实测：
 
-| 传给上游的 `model` | 结果 | 返回体里的 `model` |
+| 对外显示名（本插件） | 插件发给上游的 `model` | 上游返回的真实模型 |
 |---|---|---|
-| `deepseek-v4.1-flash-external` | 200 | `deepseek-v4-1-flash-261017` |
-| `deepseek-v4-pro-external` | 200 | `deepseek-v4-1-flash-261017` |
-| `main-auto`（入口路由） | 200 | **`default`** |
-| `hy3-preview-agent` | 200 | `deepseek-v4-flash-ga-260731` |
-| `hy3-preview-agent-real` | 200 | `hy4-flash` |
-| `hunyuan-turbos-vision` | 200 | `HY-Vision-2.0-instruct` |
-| `deepseek-v4-1-flash-261017` | **400** | `4130001 无效模型id` |
-| `deepseek-v4-flash-ga-260731` | **400** | `4130001 无效模型id` |
+| `deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash-external` | `deepseek-v4-1-flash-261017` |
+| `deepseek-v4.1-flash-1017-antidowngrade` | `deepseek-v4-pro-external` | `deepseek-v4-1-flash-261017` |
+| `deepseek-v4-flash-ga-260731` | `hy3-preview-agent` | `deepseek-v4-flash-ga-260731` |
+| `hy4-flash` | `hy3-preview-agent-real` | `hy4-flash` |
+| `HY-Vision-2.0-instruct` | `hunyuan-turbos-vision` | `HY-Vision-2.0-instruct` |
+
+**不能当 `model` 传的**（400 `4130001 无效模型id`）：
+`deepseek-v4-1-flash-261017`（连字符版只是展示名）、`deepseek-v4-flash-ga-260731`、
+`claude-sonnet-4-6`、`claude-opus-4-6`。
+
+**`hy4-flash` 就是 `hy3` 槽位的真实模型** —— 腾讯这个槽位叫 hy3，背后跑的是 hy4-flash。
+旧名 `hy3` / `deepseek-v4-1-flash-261017` 仍可写，插件会归一，不会 400。
 
 三条要点：
 
@@ -205,7 +209,7 @@ magpie accounts                   # ● 在岗  ○ 待命（前面的用完自�
 3. **`bus_info` 里的 `model` 必须和请求体的 `model` 一字不差**，否则 403 `4100404`。
    插件已经保证这一点；手工拼请求的人容易踩。
 
-本插件 0.2.72 起把主槽位从 `main-auto` 换成 `deepseek-v4.1-flash-external`：
+本插件 0.2.73 起把主槽位从 `main-auto` 换成 `deepseek-v4.1-flash-external`：
 返回体天然就是真实模型名，不再需要改写 `"default"`，也不会再有 swapped 误报。
 老配置里写 `marvis/main-auto` 的会自动归一到新槽位。
 

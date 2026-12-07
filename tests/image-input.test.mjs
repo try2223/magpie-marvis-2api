@@ -25,7 +25,7 @@ const AUTH = Object.freeze({
 })
 
 test("deepseek-v4.1-flash-external 在 config 与 provider.models 两种形状里都声明可收图", () => {
-  const id = "deepseek-v4-1-flash-261017"
+  const id = "deepseek-v4.1-flash-1017"
   const staticModel = staticModels()[id]
   assert.equal(staticModel.apiId, "deepseek-v4.1-flash-external")
   assert.equal(staticModel.attachment, true)
@@ -128,7 +128,7 @@ test("loader 将远程图片归一后再发聊天请求，并移除旧 content-l
   try {
     const loader = await loaderHook()(async () => AUTH)
     const originalBody = JSON.stringify({
-      model: "deepseek-v4-1-flash-261017",
+      model: "deepseek-v4.1-flash-1017",
       stream: false,
       messages: [
         { role: "user", content: [{ type: "image_url", image_url: { url: PUBLIC_IP_URL } }] },

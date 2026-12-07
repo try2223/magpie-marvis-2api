@@ -77,7 +77,7 @@ function requestFor(model, stream = false) {
 }
 
 /** 上游正常回包（200，非流式 JSON） */
-function upstreamOk(model = "deepseek-v4-1-flash-261017") {
+function upstreamOk(model = "deepseek-v4.1-flash-1017") {
   return new Response(
     JSON.stringify({
       id: "chatcmpl-test",

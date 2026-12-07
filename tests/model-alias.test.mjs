@@ -13,7 +13,7 @@ import { MODEL_ALIASES, canonicalModelId, displayModelId, DISPLAY_BY_SLOT } from
 test("数字 ID 按 TABLE 顺序映射到槽位名", () => {
   assert.equal(canonicalModelId("0"), "deepseek-v4.1-flash-external")
   assert.equal(canonicalModelId("7"), "hunyuan-turbos-vision")
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "deepseek-v4.1-flash-external", "真实模型名也要归一成槽位")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-1017"), "deepseek-v4.1-flash-external", "真实模型名也要归一成槽位")
   assert.equal(Object.keys(MODEL_ALIASES).length, 8)
 })
 
@@ -41,14 +41,14 @@ test("旧显示名 deepseek-v4-pro-202606 仍能归一（改名不打断已有�
 
 test("两条 4.1f 条目并存，但归一到不同槽位", () => {
   // deepseek-v4.1-flash-external：显示名 = 实际模型名；防降级条目：同模型、另一条服务端路由（带后缀区分）
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017"), "deepseek-v4.1-flash-external")
-  assert.equal(canonicalModelId("deepseek-v4-1-flash-261017-antidowngrade"), "deepseek-v4-pro-external")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-1017"), "deepseek-v4.1-flash-external")
+  assert.equal(canonicalModelId("deepseek-v4.1-flash-1017-antidowngrade"), "deepseek-v4-pro-external")
   assert.notEqual(
-    canonicalModelId("deepseek-v4-1-flash-261017"),
-    canonicalModelId("deepseek-v4-1-flash-261017-antidowngrade"),
+    canonicalModelId("deepseek-v4.1-flash-1017"),
+    canonicalModelId("deepseek-v4.1-flash-1017-antidowngrade"),
     "两条条目不能塌成同一个槽位（塌了就不是替代路由了）",
   )
-  assert.equal(displayModelId("deepseek-v4-pro-external"), "deepseek-v4-1-flash-261017-antidowngrade")
+  assert.equal(displayModelId("deepseek-v4-pro-external"), "deepseek-v4.1-flash-1017-antidowngrade")
 })
 
 test("0.2.23/0.2.24 的中文后缀显示名仍能归一（改名不打断已有路由）", () => {

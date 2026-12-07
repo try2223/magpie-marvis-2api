@@ -445,8 +445,25 @@ export function loaderHook(input, options = {}) {
           if (!res.body || !model) return res
           const dec = new TextDecoder()
           const enc = new TextEncoder()
+          // ⚠ 0.2.73 起不再只换 "default"：上游回的**真实模型名**与对外显示名
+          //   可能是两种写法（连字符 v4-1-...-261017 vs 点号 v4.1-...-1017；
+          //   hy3 槽位回 hy4-flash）。只换已知的这几种字面量，别的一律原样通过 ——
+          //   这样面板不会把「同义写法」误判成「换了模型」，也不会掩盖真正的替换
+          //   （真被换成别家模型时那个名字不在名单里，仍会透出去）。
+          const KNOWN_WIRE_MODELS = [
+            "default",
+            "deepseek-v4-1-flash-261017",
+            "deepseek-v4-flash-ga-260731",
+            "hy4-flash",
+            "hy3",
+            "HY-Vision-2.0-instruct",
+          ]
+          const wireRe = new RegExp(
+            '"model"\\s*:\\s*"(' + KNOWN_WIRE_MODELS.map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ')"',
+            "g",
+          )
           const patch = (text) =>
-            text.replace(/"model"\s*:\s*"default"/g, `"model":${JSON.stringify(model)}`)
+            text.replace(wireRe, `"model":${JSON.stringify(model)}`)
           let carry = ""
           const stream = new TransformStream({
             transform(chunk, ctrl) {

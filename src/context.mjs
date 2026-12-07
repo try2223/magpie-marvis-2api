@@ -111,7 +111,7 @@ const TABLE = [
   // 所以槽位用 external 这个**真实实例名**，返回体天然是真实模型名 ——
   // 不再需要把 "default" 改写成展示名，也就不会再有 swapped 误报。
   // 另：bus_info.model 必须与 body.model 一字不差，否则 403 4100404。
-  ["deepseek-v4.1-flash-external", "deepseek-v4-1-flash-261017", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-1017", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   // ⚠ 2026-11-13 实测：`deepseek-v4-pro-external` 回的是 `deepseek-v4-1-flash-261017`，
   //   不是名字暗示的 pro —— 显示名跟着实际值走，并加后缀与上面的 main-auto 区分。
   //   留这条的理由：auto 家族（main-auto / file-auto / computer-auto / browser-auto）
@@ -125,11 +125,11 @@ const TABLE = [
   // ⚠ 2026-11-15：后缀**必须是纯 ASCII、不能有空格与全角括号**（此前用的是 ` (防降级)`）。
   //   用户实测在 VS Code Copilot 里选它会在回复阶段一直卡住（DSH 下同一条正常，见 issue #15）——
   //   模型名带空格/中文在客户端那一层会被拿去做 header 或 URL 处理，非 ASCII 会出问题。
-  ["deepseek-v4-pro-external", "deepseek-v4-1-flash-261017-antidowngrade", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
+  ["deepseek-v4-pro-external", "deepseek-v4.1-flash-1017-antidowngrade", 1_000_000, { reasoning: true, tools: true, vision: true, efforts: ["low", "high", "max"] }],
   ["hy3-preview-agent", "deepseek-v4-flash-ga-260731", 1_000_000, { reasoning: true, tools: true }],
 
   // ── 其他厂商 ─────────────────────────────────────────────────
-  ["hy3-preview-agent-real", "hy3", 1_000_000, { reasoning: true, tools: true }],
+  ["hy3-preview-agent-real", "hy4-flash", 1_000_000, { reasoning: true, tools: true }],
   ["claude-sonnet-4-6", "claude-sonnet-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["claude-opus-4-6", "claude-opus-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["gpt-5.4", "gpt-5.4-2026-03-05", 1_000_000, { reasoning: true, tools: true, vision: true }],
@@ -237,6 +237,11 @@ export const DISPLAY_BY_SLOT = Object.freeze(
  * 不归一就会被原样发给上游，回 `400 无效模型id`，等于升级即打断在用的路由。
  */
 const LEGACY_DISPLAY_ALIASES = Object.freeze({
+  // 0.2.73 起显示名统一成「点号 v4.1 + 1017」与「hy4-flash」（= 上游真实模型名）。
+  // 旧名继续归一，否则已经写好它们的路由组/配置升级即 400。
+  "deepseek-v4-1-flash-261017": "deepseek-v4.1-flash-external",
+  "deepseek-v4-1-flash-261017-antidowngrade": "deepseek-v4-pro-external",
+  "hy3": "hy3-preview-agent-real",
   // 0.2.71 起主槽位从 main-auto 换成 deepseek-v4.1-flash-external。
   // 老配置 / 别人的路由组里写 marvis/main-auto 时归一到新槽位，
   // 否则会走入口路由、返回体是 "default"，又回到 swapped 误报。

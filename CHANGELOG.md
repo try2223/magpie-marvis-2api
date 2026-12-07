@@ -1,5 +1,19 @@
 # 更新记录
 
+## 0.2.73 — 2026-12-07
+
+### 显示名统一成用户熟悉的写法
+
+- `deepseek-v4-1-flash-261017` → **`deepseek-v4.1-flash-1017`**（点号 v4.1、1017）
+- `deepseek-v4-1-flash-261017-antidowngrade` → `deepseek-v4.1-flash-1017-antidowngrade`
+- `hy3` → **`hy4-flash`**（这个槽位背后跑的就是 hy4-flash）
+
+旧名全部保留在 `LEGACY_DISPLAY_ALIASES`，已有路由组写旧名不会 400。
+
+响应体回显扩到已知模型名（连字符版 261017 / hy4-flash 等），统一改写成对外显示名 ——
+面板不会再因为「同义写法」误判成换了模型；真被换成别家模型时那个名字不在名单里，仍会透出。
+
+
 ## 0.2.72 — 2026-12-07
 
 ### 修 bus_info.model 与请求体不一致
