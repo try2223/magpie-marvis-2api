@@ -1,0 +1,30 @@
+# 更新记录
+
+> 每个版本一节，**一条一行**，说用户能感知的变化。
+> 格式与规矩见 [UPDATING.md](./UPDATING.md)。
+
+## 0.2.59 — 2026-12-07
+
+**修（对话一律 4100404：uskey 是随机字节，上游 11-17 起要求现算）**
+
+- 上游 2026-11-17 16:42 起校验 `Ual-Access-MarvisExt.uskey` 必须按**本次请求的 bus_info** 用 Beacon/Qimei SDK 现算；随机值一律 403 `{"code":4100404}`，发布后 7 小时即失效
+- 新增 `MARVIS_USKEY_URL`（默认 `http://127.0.0.1:4617/uskey`）：把 bus_info 交给本机出票服务现签真票，Linux 上也能用（qemu 跑 aarch64 的 libqimei.so），不需要 Windows 的 4 个 DLL
+- `marvisExt()` 现在按请求拼 bus_info（agentTag / conversationId / responseId / scene / model / nonce / openid，字段顺序不可改），uskey 与 nonce 每次重算
+- 每次请求生成新的 conversation/response id，model 取自请求体；场景从写死的 `preload_summary` / `auto_discovery` 改成真实客户端的 `agent_chat` / `main`
+- `qimei36()` 在本机没有 native/ 时改为向出票服务取值：它与 uskey 必须来自同一台设备，原来返回空串会整条字段漏发
+
+## 0.2.57 — 2026-11-17
+
+**改（4100404 风控的提示说清区别，issue #68）**
+
+- 原来的文案只说「通常是一次性 uskey 用完了，重试即可」，但实测会出现**持续**的 4100404：同一设备/出口的
+  4 个账号、11 个模型全部 `{"code":4100404,"msg":"客户端通用错误:请求被风控拦截"}`，换账号、换 UA 都一样
+- 新的文案把两种情形分开：偶发一次 = 宿主重试即可；连续每次都这样 = 设备/出口被风控，停几分钟、别并发、或换出口（换账号没用）
+- 状态码仍是 503 + `risk_blocked`（可重试语义不变，宿主重试逻辑不受影响）
+
+## 0.2.56 — 2026-11-17
+
+**修（发给上游的 UA 可能变成 `magpie/0.1.4342, AsyncOpenAI/Python 2.32.0`）**
+
+- 模型网关要求 UA 是 Marvis agent 自己的 `AsyncOpenAI/Python 2.32.0`（换成浏览器/magpie 的 UA 会被 4100404 风控）
+- 合并 magpie 传进来的头时按**原样**赋值，magpie 若用小写 `user-agent` 传自己的 UA，两处同名头会被 Headers 用逗号连成一条
