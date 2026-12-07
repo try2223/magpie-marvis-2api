@@ -381,7 +381,9 @@ export function loaderHook(input, options = {}) {
           try {
             // ⚠ uskey 必须与这次请求的身份字段严格对应：
             //   每次请求换一组 conversation/response id，model 取自请求体。
-            const requestMeta = requestIdentity(init)
+            // ⚠ 用**最终要发的 body**（payload）而不是原始 init.body：
+            //   重试时 payload 里的 model 才是真正发出去的那个，归一也在这里一次做完。
+            const requestMeta = requestIdentity(payload)
             headers = llmHeaders(creds, requestMeta)
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
@@ -665,11 +667,12 @@ import { randomUUID } from "node:crypto"
  * 从 magpie 传进来的 init.body 里取 model，并生成一组会话身份。
  * uskey 的 bus_info 要用它，所以每次请求都必须重算，不能复用。
  */
-function requestIdentity(init) {
+function requestIdentity(bodyText) {
+  // 归一在这里一次做完（等价于 zuanyhuan-sudo/magpie-marvis-fix 的 payloadModel 写法）：
+  // 解析出的 model 直接过 canonicalModelId，后面 body 与 bus_info 用的都是这个值。
   let model = DEFAULT_MODEL
   try {
-    const raw = init?.body
-    const text = typeof raw === "string" ? raw : ""
+    const text = typeof bodyText === "string" ? bodyText : ""
     if (text) {
       const body = JSON.parse(text)
       if (typeof body?.model === "string" && body.model) model = body.model

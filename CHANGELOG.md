@@ -1,5 +1,19 @@
 # 更新记录
 
+## 0.2.74 — 2026-12-07
+
+### 归一挪到「最终 payload」处（借鉴 zuanyhuan-sudo/magpie-marvis-fix）
+
+原来 `requestIdentity()` 自己解析 `init.body`（**原始**请求体）再归一，主流程后面还会
+再解析一次。改成由调用方把**最终要发的 body** 传进来：
+
+- `callUpstream(payload)` → `requestIdentity(payload)`
+- 重试时 payload 里的 model 才是真正发出去的，归一结果更准
+- 只解析一次，`body` 与 `bus_info` 用同一个值
+
+功能等价，纯代码整洁性与准确性。测试全绿（16 个文件 / 42 项规约）。
+
+
 ## 0.2.73 — 2026-12-07
 
 ### 显示名统一成用户熟悉的写法

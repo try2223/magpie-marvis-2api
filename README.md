@@ -20,8 +20,8 @@ OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 ```bash
 # ① 装插件（zip 解开的目录最稳；npm 未发布时用 github:）
-unzip magpie-marvis-2api-0.2.73.zip -d ~/magpie-marvis-2api-0.2.73
-magpie plugin add ~/magpie-marvis-2api-0.2.73
+unzip magpie-marvis-2api-0.2.74.zip -d ~/magpie-marvis-2api-0.2.74
+magpie plugin add ~/magpie-marvis-2api-0.2.74
 
 # ② 出票：Windows 把客户端 4 个文件放进 <插件目录>/native/；
 #    Linux 起一个出票服务（examples/uskey-service/），再设
@@ -97,7 +97,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ```bash
 magpie plugin add magpie-marvis-2api                       # npm（若已发布）
 magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
-magpie plugin add ./magpie-marvis-2api-0.2.73            # 下载 Release 里的 zip 解开后指向这个目录
+magpie plugin add ./magpie-marvis-2api-0.2.74            # 下载 Release 里的 zip 解开后指向这个目录
 ```
 
 装完登录。命令行：
@@ -209,7 +209,7 @@ magpie accounts                   # ● 在岗  ○ 待命（前面的用完自�
 3. **`bus_info` 里的 `model` 必须和请求体的 `model` 一字不差**，否则 403 `4100404`。
    插件已经保证这一点；手工拼请求的人容易踩。
 
-本插件 0.2.73 起把主槽位从 `main-auto` 换成 `deepseek-v4.1-flash-external`：
+本插件 0.2.74 起把主槽位从 `main-auto` 换成 `deepseek-v4.1-flash-external`：
 返回体天然就是真实模型名，不再需要改写 `"default"`，也不会再有 swapped 误报。
 老配置里写 `marvis/main-auto` 的会自动归一到新槽位。
 
