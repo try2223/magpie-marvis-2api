@@ -3,6 +3,14 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.63 — 2026-12-07
+
+**修（仓库元信息还指向上游）**
+
+- `package.json` 的 `repository` / `bugs` / `homepage` 原来指向 `MYCF711/magpie-marvis`，
+  改为本仓库 `try2223/magpie-marvis-2api`（npm 卡片、issue 链接才不会跳错）
+- `docs/install.md` 与 README 里的 zip 示例版本号对齐到 0.2.63
+
 ## 0.2.62 — 2026-12-07
 
 **文档（README 补齐首次使用者会卡住的地方）**
