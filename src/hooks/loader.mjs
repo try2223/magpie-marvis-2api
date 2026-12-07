@@ -431,6 +431,45 @@ export function loaderHook(input, options = {}) {
         }
 
         /**
+         * 把响应里的 `model` 换成**实际请求的模型**。
+         *
+         * 为什么：Marvis 上游对同一槽位回的 `model` 可能是 `"default"`（它只说「按默认路由答的」），
+         * 宿主拿它和请求的模型名一比，就以为「被换成了别的模型」，在路由记录里标 swapped。
+         * 实测内容仍来自请求的那个模型（旧版代理也是这么回显的），所以这里按 OpenCode /
+         * OpenAI 兼容层的惯例回显请求名，既消掉误导提示，也不影响上游语义。
+         *
+         * 只替换 `"model":"default"` 这一种字面量，其余一律原样通过。
+         * 按行缓冲：SSE 是按行切帧的，跨 chunk 断开的行先攒着，避免替换到半个 JSON。
+         */
+        const echoRequestedModel = (res, model) => {
+          if (!res.body || !model) return res
+          const dec = new TextDecoder()
+          const enc = new TextEncoder()
+          const patch = (text) =>
+            text.replace(/"model"\s*:\s*"default"/g, `"model":${JSON.stringify(model)}`)
+          let carry = ""
+          const stream = new TransformStream({
+            transform(chunk, ctrl) {
+              carry += dec.decode(chunk, { stream: true })
+              const cut = carry.lastIndexOf("\n")
+              if (cut < 0) return
+              const done = carry.slice(0, cut + 1)
+              carry = carry.slice(cut + 1)
+              ctrl.enqueue(enc.encode(patch(done)))
+            },
+            flush(ctrl) {
+              carry += dec.decode()
+              if (carry) ctrl.enqueue(enc.encode(patch(carry)))
+            },
+          })
+          return new Response(res.body.pipeThrough(stream), {
+            status: res.status,
+            statusText: res.statusText,
+            headers: res.headers,
+          })
+        }
+
+        /**
          * 403 兜底：把首行换成兜底句，**重试一次**。
          * 成功返回规范化后的响应；失败返回 null（落回统一诊断，不把第二次的错误文本当结果）。
          */
@@ -527,7 +566,11 @@ export function loaderHook(input, options = {}) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
 
-        if (response.ok) return normalizeStreaming(response)
+        if (response.ok) {
+          const requested = (requestJson && typeof requestJson.model === "string" && requestJson.model)
+            || null
+          return echoRequestedModel(normalizeStreaming(response), requested)
+        }
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
         let text = ""
