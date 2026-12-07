@@ -22,8 +22,8 @@ qimei36         ← 从一台真跑过 Marvis 客户端的机器上取一次
 
 ```bash
 # ① 下载 Release 里的 zip，解开指向目录（不需要 git、不需要 npm 账号）
-unzip magpie-marvis-2api-0.2.67.zip -d ~/magpie-marvis-2api-0.2.67
-magpie plugin add ~/magpie-marvis-2api-0.2.67
+unzip magpie-marvis-2api-0.2.68.zip -d ~/magpie-marvis-2api-0.2.68
+magpie plugin add ~/magpie-marvis-2api-0.2.68
 
 # ② 直接从 GitHub
 magpie plugin add github:try2223/magpie-marvis-2api
@@ -201,3 +201,5 @@ magpie web                     # 打开面板
 | 401 `登录态过期` | 别给 `/v1/chat/completions` 加 UAL 签名，那是 `/v3/*` 的事 |
 | `exports no OpenCode plugin function` | 用 `.tgz` 装了，换 zip 解开的目录 |
 | `sign-in gave no key` | 插件 authorize 没返回 `key`；本仓库已修，别自行改 |
+| `502 context_overflow` | **正常**：上游拒收这一发，插件已交给宿主换下一个 provider |
+| `400 max input token error` | 上游输入上限；插件的 0.2.67 起会翻成 502 并降级。若每个请求都 400，说明对话确实超长 |
