@@ -3,6 +3,19 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.62 — 2026-12-07
+
+**文档（README 补齐首次使用者会卡住的地方）**
+
+- 新增「快速开始」四步（装插件 → 配出票 → 登录 → 验证），并注明 **`.tgz` 装不上**
+  （`magpie plugin add xxx.tgz` 报 `exports no OpenCode plugin function`）
+- 补命令行登录 `magpie plugin login marvis`（原来只写了图形界面路径）
+- 新增「多账号」一节：`accounts add`、在岗/待命、以及启用禁用只能改
+  `logins.json` 的 `"on"` 再重启
+- 「已知边界」补两条：**一个 qimei36 只给一台机器用**；Claude / GPT 槽位可能回落到
+  DeepSeek，以响应体的 `model` 为准
+- 开头注明本仓库基于 MYCF711/magpie-marvis 0.2.57 修复；NOTICE 补上上游署名
+
 ## 0.2.61 — 2026-12-07
 
 **文档（新增「在已有的 magpie 上装这个插件」）**

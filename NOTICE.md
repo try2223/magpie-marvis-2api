@@ -3,6 +3,16 @@
 本项目的部分**协议原语与工程模式**提炼自以下以 MIT 许可发布的项目。实现已改写为厂商无关的通用版本：
 没有复制厂商域名、签名算法、登录页选择器、模型目录或额度表。
 
+## MYCF711/magpie-marvis（本仓库的上游）
+
+- 仓库：https://github.com/MYCF711/magpie-marvis
+- 许可：MIT
+- 本仓库是它 0.2.57 版本的修复分支：上游 2026-11-17 16:42 起要求
+  `Ual-Access-MarvisExt.uskey` 按本次请求的 bus_info 现签，原实现的随机字节
+  一律 `403 {"code":4100404}`，作者随即停止维护。本仓库补上出票服务接入
+  （`MARVIS_USKEY_URL`）、按请求生成 bus_info、以及同源 qimei36。
+- 具体改动见 [CHANGELOG](./CHANGELOG.md) 的 0.2.59 一节。
+
 ## magpie-community/plugins
 
 - 仓库：https://github.com/magpie-community/plugins

@@ -5,10 +5,37 @@
 > 非官方插件。Marvis 是腾讯的产品，本插件只是把它自己的模型网关接到 magpie 上，
 > 与腾讯无关。边界见下方「已知边界」。
 
+> 本仓库基于 [MYCF711/magpie-marvis](https://github.com/MYCF711/magpie-marvis) 0.2.57（MIT）修复：
+> 上游 2026-11-17 起要求 uskey 现签，原实现的随机字节一律 403。改了什么见
+> [CHANGELOG](./CHANGELOG.md) 的 0.2.59 一节。
+
 把**腾讯 Marvis**（应用宝 AI 助手）背后的模型接进 [magpie](https://usemagpie.ai) /
 OpenCode —— 不用 API key，用你的 **QQ 或微信** 登录。
 
 
+
+## 快速开始
+
+前提：**magpie 已经装好**。四步，完整版见 [docs/install.md](./docs/install.md)。
+
+```bash
+# ① 装插件（zip 解开的目录最稳；npm 未发布时用 github:）
+unzip magpie-marvis-2api-0.2.62.zip -d ~/magpie-marvis-2api-0.2.62
+magpie plugin add ~/magpie-marvis-2api-0.2.62
+
+# ② 出票：Windows 把客户端 4 个文件放进 <插件目录>/native/；
+#    Linux 起一个出票服务（examples/uskey-service/），再设
+#    MARVIS_USKEY_URL=http://127.0.0.1:4617/uskey
+
+# ③ 登录（服务器用「粘贴回调地址」那条）
+magpie plugin login marvis
+
+# ④ 验证
+magpie accounts          # ● marvis 账号1  令牌用量 24% …
+```
+
+> ⚠ **别用 `.tgz` 装**：`magpie plugin add xxx.tgz` 会报
+> `exports no OpenCode plugin function`（它把压缩包当 JS 模块读了）。
 
 ## 它能给你什么
 
@@ -70,10 +97,16 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ```bash
 magpie plugin add magpie-marvis-2api                       # npm（若已发布）
 magpie plugin add github:try2223/magpie-marvis-2api        # 直接从 GitHub
-magpie plugin add ./magpie-marvis-2api-0.2.60            # 下载 Release 里的 zip 解开后指向这个目录
+magpie plugin add ./magpie-marvis-2api-0.2.62            # 下载 Release 里的 zip 解开后指向这个目录
 ```
 
-装完在 magpie 设置里 **供应商 → 添加 → 腾讯 Marvis**，选登录方式：
+装完登录。命令行：
+
+```bash
+magpie plugin login marvis
+```
+
+或图形界面：magpie 设置里 **供应商 → 添加 → 腾讯 Marvis**。三种登录方式：
 
 - **QQ 登录** / **微信登录**：自动打开一个隔离浏览器窗口，授权完窗口自己关掉，不用复制任何东西
 - **从本机 Marvis 导入**：装了 Marvis 客户端并且登录过的话，一条命令读出来
@@ -112,18 +145,34 @@ export MARVIS_USKEY_URL=http://127.0.0.1:4617/uskey
 上游对 uskey 有配额：**同一个 uskey 第 3 次请求起 403**（等 75 秒仍 403，是配额不是频率）。
 所以插件**每次请求都现签一个**，且 nonce 与 bus_info 一起重算。
 
+## 多账号
+
+```bash
+magpie accounts add marvis        # 再登一个号
+magpie accounts                   # ● 在岗  ○ 待命（前面的用完自动接管）
+```
+
+**没有 CLI 开关某个账号**：启用/禁用改 `~/.config/magpie/logins.json` 里那条记录的
+`"on": true|false`，改完重启 magpie。
+
+额度是**按号**算的（每号每天 1000 万计费 token），换号不共享。
+
 ## 已知边界
 
 - **非官方**：Marvis 随时可能改协议。改了就提 issue。
 - **登录态 30 天**：`refresh` 会**成对轮换** token，旧的立刻失效。插件已经串行化了刷新
   （同账号同时只允许一次），但如果你在 Marvis 客户端里也登录同一个号，两边会互相打掉。
 - **跨平台**：出票服务可在 Linux 上用 qemu 实现（见上节），「从本机 Marvis 导入」这条登录路仅在 Windows 可用。
-
-出票服务怎么搭（含 Windows 直连 native/、Linux 用 qemu 跑安卓库、qimei36 怎么取）：
-见 [docs/install.md](./docs/install.md)（从零到跑通的完整流程）与 [docs/uskey-service.md](./docs/uskey-service.md)，仓库里带了一份可直接用的参考实现
-`examples/uskey-service/`。
+- **一个 qimei36 只给一台机器用**：两台同时用会互相踩，表现是「刚还能用，突然所有请求 403」。
 - **`/v1/chat/completions` 不需要 UAL 签名**：那是 `/v3/*` 业务接口的事。把签名头加到模型
   网关上会从 `403 风控` 变成 `401 登录态过期`。
+- **Claude / GPT 槽位可能回落到 DeepSeek**：那三个 ID 来自客户端注册表，上游实际回什么要看
+  响应体的 `model` 字段（可用 `scripts/probe-served-model.mjs` 核对）。
+
+出票服务怎么搭（含 Windows 直连 native/、Linux 用 qemu 跑安卓库、qimei36 怎么取）：
+见 [docs/install.md](./docs/install.md)（装插件 → 配出票 → 登录 → 验证的完整流程）与
+[docs/uskey-service.md](./docs/uskey-service.md)（出票服务接口与三条落地路径），
+仓库里带了一份可直接用的参考实现 `examples/uskey-service/`。
 
 ## 首行改写（供应商卡片里的两个开关）
 
