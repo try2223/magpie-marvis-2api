@@ -1,32 +1,28 @@
 {
   "days": [
     {
-      "assets": 137,
+      "assets": 143,
       "checksums": 0,
-      "clones": 1622,
-      "clones_unique": 533,
       "date": "2026-12-25",
       "forks": 7,
-      "open_issues": 2,
+      "open_issues": 1,
       "others": 0,
-      "packages": 693,
-      "scripts": 20,
+      "packages": 697,
+      "scripts": 21,
       "stars": 53,
-      "total": 713,
-      "views": 2237,
-      "views_unique": 529
+      "total": 718
     }
   ],
   "latest": {
-    "assets": 137,
+    "assets": 143,
     "checksums": 0,
     "forks": 7,
-    "open_issues": 2,
+    "open_issues": 1,
     "others": 0,
-    "packages": 693,
-    "scripts": 20,
+    "packages": 697,
+    "scripts": 21,
     "stars": 53,
-    "total": 713,
+    "total": 718,
     "versions": {
       "v0.2.59": {
         "assets": {
@@ -767,17 +763,41 @@
       },
       "v0.5.1": {
         "assets": {
-          "get-official-qimei.ps1": 15,
-          "magpie-marvis-2api-0.5.1.tgz": 8,
-          "magpie-marvis-2api-0.5.1.zip": 54
+          "get-official-qimei.ps1": 16,
+          "magpie-marvis-2api-0.5.1.tgz": 9,
+          "magpie-marvis-2api-0.5.1.zip": 55
         },
         "checksums": 0,
         "others": 0,
-        "packages": 62,
-        "scripts": 15,
-        "total": 77
+        "packages": 64,
+        "scripts": 16,
+        "total": 80
+      },
+      "v0.5.2": {
+        "assets": {
+          "get-official-qimei.ps1": 0,
+          "magpie-marvis-2api-0.5.2.tgz": 1,
+          "magpie-marvis-2api-0.5.2.zip": 1
+        },
+        "checksums": 0,
+        "others": 0,
+        "packages": 2,
+        "scripts": 0,
+        "total": 2
+      },
+      "v0.5.3": {
+        "assets": {
+          "get-official-qimei.ps1": 0,
+          "magpie-marvis-2api-0.5.3.tgz": 0,
+          "magpie-marvis-2api-0.5.3.zip": 0
+        },
+        "checksums": 0,
+        "others": 0,
+        "packages": 0,
+        "scripts": 0,
+        "total": 0
       }
     }
   },
-  "updated": "2026-12-25T10:26:15Z"
+  "updated": "2026-12-25T11:04:37Z"
 }
