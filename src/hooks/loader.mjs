@@ -599,6 +599,57 @@ export function loaderHook(input, options = {}) {
           }
         }
 
+        /**
+         * 成功响应的统一收尾：回显展示名 + 写 `x-marvis-actual-model` + 打一行诊断日志。
+         *
+         * ⚠ 所有「把上游响应交给宿主」的出口都必须走这里 —— 包括 **403 兜底重试成功** 那条
+         * （issue #34：dsh 那批请求正好走的重试分支，之前直接 `return retried`，
+         * 既不改写也不打日志，宿主拿上游原名一比就标 swapped）。
+         */
+        const finalizeResponse = (res) => {
+          if (!res || !res.ok) return res
+          const wire = (requestJson && typeof requestJson.model === "string" && requestJson.model) || null
+          const shown = wire ? (DISPLAY_BY_SLOT[wire] ?? canonicalModelId(wire)) : null
+          const actualModel = String(res.headers.get("marvis-actual-model") || "").trim()
+          if (actualModel && wire && actualModel !== wire) {
+            try {
+              console.error(
+                sameModelFamily(actualModel, wire)
+                  ? `[marvis] 实际落点（同族）：${wire} → ${actualModel}`
+                  : `[marvis] 实际落点：${wire} → ${actualModel}`,
+              )
+            } catch { /* 没有 console 就算了 */ }
+          }
+          const out = echoRequestedModel(normalizeStreaming(res), shown || wire)
+          const sameFamily = Boolean(actualModel && wire) && sameModelFamily(actualModel, wire)
+          const familyDisplay = sameFamily ? displayForFamily(actualModel) : null
+          const shownActual = actualModel
+            ? (sameFamily ? (familyDisplay || shown || wire) : actualModel)
+            : (familyDisplay || shown || wire || "")
+          if (!shownActual) {
+            // 静默出口会让人以为「没生效」：留一行日志，至少可见（issue #34）
+            try {
+              console.error(`[marvis] hdr skip: 拿不到模型名 wire=${wire} upstream=${actualModel || "-"}`)
+            } catch { /* 没有 console 就算了 */ }
+            return out
+          }
+          try {
+            const hs = new Headers(out.headers)
+            hs.set("x-marvis-actual-model", shownActual)
+            if (actualModel && shownActual !== actualModel) hs.set("x-marvis-upstream-model", actualModel)
+            try {
+              const streaming = /text\/event-stream/i.test(res.headers.get("content-type") || "")
+              console.error(
+                "[marvis] hdr " +
+                  JSON.stringify({ wire, upstream: actualModel || null, shown: shownActual, sameFamily, streaming }),
+              )
+            } catch { /* 没有 console 就算了 */ }
+            return new Response(out.body, { status: out.status, statusText: out.statusText, headers: hs })
+          } catch {
+            return out
+          }
+        }
+
         // ⚠ 旧路由里模型 ID 是数组下标 `"0"…"7"`，上游只认槽位名。
         //   在这里做一次归一，旧路由不改配置也能继续用。
         let body = init?.body
@@ -717,63 +768,7 @@ export function loaderHook(input, options = {}) {
           try {
             clearRiskCooldown(creds.openid)
           } catch { /* 清计时失败不影响请求 */ }
-          // 回显**展示名**而不是线上槽位名：插件对外声明的 id 是
-          // deepseek-v4-1-flash-261017，实际发给上游的是槽位 main-auto，
-          // 上游回的 model 又是 "default" —— 三种名字混在一起，宿主会误判成「换了模型」。
-          const wire = (requestJson && typeof requestJson.model === "string" && requestJson.model) || null
-          // ⚠ 上游对同一槽位回的 `model` 可能是另一个真实模型名（例：hy3 槽位实测回
-          // `hy4-flash`），也可能是不含模型信息的占位符（`"default"`）。后者才需要回显，
-          // 前者是**真实信号**（说明这个槽位背后换了模型），必须原样透传，不能被我们抹掉。
-          const shown = wire ? (DISPLAY_BY_SLOT[wire] ?? canonicalModelId(wire)) : null
-          // 上游响应头 marvis-actual-model 会写这次真正落到的模型（尤其 main-auto 这种动态路由）。
-          // 读出来：落点跟请求的槽位不一样就在日志里记一行，并透出 x-marvis-actual-model 给客户端。
-          const actualModel = String(response.headers.get("marvis-actual-model") || "").trim()
-          if (actualModel && wire && actualModel !== wire) {
-            try {
-              // 同家族（official/external/h20…）只是后端节点不同，不当作「换了模型」
-              console.error(
-                sameModelFamily(actualModel, wire)
-                  ? `[marvis] 实际落点（同族）：${wire} → ${actualModel}`
-                  : `[marvis] 实际落点：${wire} → ${actualModel}`,
-              )
-            } catch { /* 没有 console 就算了 */ }
-          }
-          const out = echoRequestedModel(normalizeStreaming(response), shown || wire)
-          // ⚠ 这个头是给**宿主**看的：magpie 流式响应不解析 SSE，直接拿 x-marvis-actual-model
-          // 跟请求的模型名比，一旦名字不同就标 swapped（issue #33 / #34）。
-          // 所以头里要放**展示名**；上游原名另放 x-marvis-upstream-model 供排查。
-          // 0.5.6a：上游**没回**这个头时也要写展示名 —— 否则宿主拿线上槽位名当"实际"，
-          // 依旧会标 swapped（issue #34 里 dsh 那 37 条就是这个情况）。
-          const sameFamily = Boolean(actualModel && wire) && sameModelFamily(actualModel, wire)
-          // 同族时优先用「家族反查出来的展示名」：有些槽位的展示名本身就是线上名
-          // （`deepseek-v4.1-flash-official`），照抄会让宿主以为换了模型（issue #34）。
-          const familyDisplay = sameFamily ? displayForFamily(actualModel) : null
-          const shownActual = actualModel
-            ? (sameFamily ? (familyDisplay || shown || wire) : actualModel)
-            : (familyDisplay || shown || wire || "")
-          if (!shownActual) return out
-          try {
-            const hs = new Headers(out.headers)
-            hs.set("x-marvis-actual-model", shownActual)
-            if (actualModel && shownActual !== actualModel) hs.set("x-marvis-upstream-model", actualModel)
-            // 诊断：一条请求一行，定位「宿主到底看到了什么」（issue #34 只读环境拿不到响应头）
-            try {
-              const streaming = /text\/event-stream/i.test(response.headers.get("content-type") || "")
-              console.error(
-                "[marvis] hdr " +
-                  JSON.stringify({
-                    wire,
-                    upstream: actualModel || null,
-                    shown: shownActual,
-                    sameFamily,
-                    streaming,
-                  }),
-              )
-            } catch { /* 没有 console 就算了 */ }
-            return new Response(out.body, { status: out.status, statusText: out.statusText, headers: hs })
-          } catch {
-            return out
-          }
+          return finalizeResponse(response)
         }
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
@@ -844,7 +839,7 @@ export function loaderHook(input, options = {}) {
           let fallback = rewritable ? "retried" : "not_applicable"
           if (firstLine.mode === "blocked" && requestJson && rewritable && systemFirstLine !== firstLine.text) {
             const retried = await retryWithFallbackFirstLine(requestJson)
-            if (retried) return retried
+            if (retried) return finalizeResponse(retried)
             fallback = "retried_still_blocked"
           }
           // 记下签名：60 秒内同样的字节再来就直接本地短路（issue #32）
