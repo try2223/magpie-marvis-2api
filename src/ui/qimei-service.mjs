@@ -404,10 +404,18 @@ async function probeServed(opts = {}) {
 }
 
 function servedPayload(refresh, all, account) {
-  const cache = readServedCache()
+  let cache = readServedCache()
   const stale = !cache || !cache.at || Date.now() - Date.parse(cache.at) > SERVED_TTL_MS
+  // 换了账号：旧结果不再算数（探测结果是「那个号」的视角），当作没探过
+  if (cache && account) {
+    const same = cache.accountKey ? cache.accountKey === account : cache.account === account
+    if (!same) cache = null // 旧格式没记 key，也按「不是同一个号」处理
+  }
+  // 手动「立即探测」= 探**全部**槽位（用户期望点一次就全有）；
+  // 后台 6 小时的自动探测才只探 DeepSeek 家族（省请求）。
+  const slots = refresh ? allSlots() : defaultSlots()
   if ((refresh || stale) && !servedProbing) {
-    servedProbing = probeServed({ slots: all ? allSlots() : defaultSlots(), account })
+    servedProbing = probeServed({ slots, account })
       .catch(() => {})
       .finally(() => { servedProbing = null })
   }

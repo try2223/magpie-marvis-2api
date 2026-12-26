@@ -706,6 +706,7 @@ async function loadServed(refresh) {
     const r = await fetch("api/served" + q, { cache: "no-store" })
     const d = await r.json()
     servedRows = d.rows || []
+    servedAcctAt = d.at || null
     renderServedAccounts(d)
     renderServed(d)
     // 探测是后台跑的：还在探就 2 秒后再问一次，直到 probing 变 false（最多轮 90 次 = 3 分钟）
@@ -821,6 +822,7 @@ async function copyTg() {
 }
 $("tgCopy").onclick = () => { copyTg() }
 
+let servedAcctAt = null
 let loadingAccounts = false
 async function loadAccounts() {
   if (loadingAccounts) return
