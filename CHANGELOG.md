@@ -1,5 +1,44 @@
 # 更新记录
 
+## 0.5.7 — 2026-12-26
+
+### 修 issue #34：流式请求被误标「换成了别的模型」（swapped）
+
+症状：客户端（Codex / DSH）跑多轮后，面板显示「请求 DeepSeek-V4.1flash-1017 · 实际
+deepseek-v4.1-flash-external」，routing 记录 100% 带 `swapped: true`。
+
+三层原因，逐层修掉：
+
+1. **只改了响应体，没改响应头**
+   magpie 对 SSE 不解析 body，直接读 `x-marvis-actual-model` 跟请求名比。以前这个头透传
+   上游原名 → 必标 swapped。现在头里放**展示名**，上游原名另放 `x-marvis-upstream-model`；
+   真换模型（不同家族，如 `hunyuan-2.0-instruct` → `hy4-flash`）仍原样透传，信号不被抹掉。
+2. **同族判定对展示名失效**
+   `DeepSeek-V4.1flash-1017` 去尾缀是 `deepseek-v4.1flash`，线上 `deepseek-v4.1-flash-external`
+   去尾缀是 `deepseek-v4.1-flash`，差一个连字符就不相等。现在比较前统一抹平 `-` `.` `_`。
+3. **403 兜底重试成功后的"静默出口"**（真正的元凶）
+   重试成功那条 `return retried` 既不改写、也不写头、也不打日志 —— 所以超长 system 的请求
+   （先撞 403 内容过滤、再重试成功）会全部漏过修复，日志里也一条都看不到。
+   现在抽出 `finalizeResponse()`，**所有成功出口都必须过它**（主路径 + 403 重试路径）。
+
+### 可观测性（来自 issue 的建议）
+
+- **403 重试成功**现在留一行 `[marvis] 403 重试成功 fallback=retried`（以前完全无痕）
+- `[marvis] hdr {...}` **默认只在有意义时打**（上游落点与请求名不同）；要看全量设
+  `MARVIS_DEBUG_HDR=1`
+- 静默出口补 `[marvis] hdr skip: 拿不到模型名 wire=… upstream=…`
+
+### 「Marvis」页面：后端模型探测
+
+- **可选账号**：卡片右上角下拉列出 `plugin-auth.json` 里的全部 marvis 账号，
+  选中即用该号探测（`GET /api/served?refresh=1&account=<key|openid>`）；换号后旧结果作废
+- **「立即探测」= 探全部 23 个槽位**（约 15–25 秒）；后台 6 小时自动探测仍只探 DeepSeek 家族
+- **「显示全部」纯显示开关**（列出没探到 / 无权限的模型），勾选不再触发探测
+
+### 测试
+
+213 pass / 0 fail（新增：403 重试成功也要写展示名；上游无头时也写展示名；真换模型不被掩盖）
+
 ## 0.5.6-alpha.4（= 0.5.6a4）— 2026-12-26（**临时测试包**）
 
 ### 「立即探测」= 探全部槽位；「显示全部」只管显示

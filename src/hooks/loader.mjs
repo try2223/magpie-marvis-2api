@@ -638,11 +638,17 @@ export function loaderHook(input, options = {}) {
             hs.set("x-marvis-actual-model", shownActual)
             if (actualModel && shownActual !== actualModel) hs.set("x-marvis-upstream-model", actualModel)
             try {
-              const streaming = /text\/event-stream/i.test(res.headers.get("content-type") || "")
-              console.error(
-                "[marvis] hdr " +
-                  JSON.stringify({ wire, upstream: actualModel || null, shown: shownActual, sameFamily, streaming }),
-              )
+              // 默认只在「有意义」时打一行：上游落点与请求名不同（同族改写或真换模型）。
+              // 每条请求都打太吵（issue #34 的建议）；要看全量就设 MARVIS_DEBUG_HDR=1。
+              const verbose = process.env.MARVIS_DEBUG_HDR === "1"
+              const interesting = Boolean(actualModel) && actualModel !== wire
+              if (verbose || interesting) {
+                const streaming = /text\/event-stream/i.test(res.headers.get("content-type") || "")
+                console.error(
+                  "[marvis] hdr " +
+                    JSON.stringify({ wire, upstream: actualModel || null, shown: shownActual, sameFamily, streaming }),
+                )
+              }
             } catch { /* 没有 console 就算了 */ }
             return new Response(out.body, { status: out.status, statusText: out.statusText, headers: hs })
           } catch {
@@ -839,7 +845,11 @@ export function loaderHook(input, options = {}) {
           let fallback = rewritable ? "retried" : "not_applicable"
           if (firstLine.mode === "blocked" && requestJson && rewritable && systemFirstLine !== firstLine.text) {
             const retried = await retryWithFallbackFirstLine(requestJson)
-            if (retried) return finalizeResponse(retried)
+            if (retried) {
+              // 重试成功也要留痕：否则「撞了 403 又重试成功」的请求在日志里完全看不见（issue #34）
+              try { console.error("[marvis] 403 重试成功 fallback=retried") } catch { /* 没有 console 就算了 */ }
+              return finalizeResponse(retried)
+            }
             fallback = "retried_still_blocked"
           }
           // 记下签名：60 秒内同样的字节再来就直接本地短路（issue #32）
