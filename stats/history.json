@@ -1,28 +1,28 @@
 {
   "days": [
     {
-      "assets": 149,
+      "assets": 155,
       "checksums": 0,
-      "date": "2026-12-25",
+      "date": "2026-12-26",
       "forks": 7,
-      "open_issues": 0,
+      "open_issues": 1,
       "others": 0,
-      "packages": 721,
-      "scripts": 23,
+      "packages": 734,
+      "scripts": 25,
       "stars": 53,
-      "total": 744
+      "total": 759
     }
   ],
   "latest": {
-    "assets": 149,
+    "assets": 155,
     "checksums": 0,
     "forks": 7,
-    "open_issues": 0,
+    "open_issues": 1,
     "others": 0,
-    "packages": 721,
-    "scripts": 23,
+    "packages": 734,
+    "scripts": 25,
     "stars": 53,
-    "total": 744,
+    "total": 759,
     "versions": {
       "v0.2.59": {
         "assets": {
@@ -811,9 +811,33 @@
       },
       "v0.5.5": {
         "assets": {
+          "get-official-qimei.ps1": 2,
+          "magpie-marvis-2api-0.5.5.tgz": 2,
+          "magpie-marvis-2api-0.5.5.zip": 5
+        },
+        "checksums": 0,
+        "others": 0,
+        "packages": 7,
+        "scripts": 2,
+        "total": 9
+      },
+      "v0.5.6": {
+        "assets": {
           "get-official-qimei.ps1": 0,
-          "magpie-marvis-2api-0.5.5.tgz": 1,
-          "magpie-marvis-2api-0.5.5.zip": 1
+          "magpie-marvis-2api-0.5.6.tgz": 1,
+          "magpie-marvis-2api-0.5.6.zip": 5
+        },
+        "checksums": 0,
+        "others": 0,
+        "packages": 6,
+        "scripts": 0,
+        "total": 6
+      },
+      "v0.5.6-alpha.1": {
+        "assets": {
+          "get-official-qimei.ps1": 0,
+          "magpie-marvis-2api-0.5.6-alpha.1.tgz": 1,
+          "magpie-marvis-2api-0.5.6-alpha.1.zip": 1
         },
         "checksums": 0,
         "others": 0,
@@ -823,5 +847,5 @@
       }
     }
   },
-  "updated": "2026-12-25T23:28:25Z"
+  "updated": "2026-12-26T06:14:33Z"
 }
