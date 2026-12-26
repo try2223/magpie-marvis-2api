@@ -345,12 +345,38 @@ async function probeOneSlot(acct, slot) {
   return { status: r.status, served }
 }
 
+/** 可选的探测账号列表（页面下拉用） */
+function probeAccountChoices() {
+  const auth = readJsonSafe(join(configDir(), "plugin-auth.json")) || {}
+  return Object.entries(auth)
+    .filter(([k]) => k.startsWith("marvis"))
+    .map(([key, ent]) => {
+      const m = ent?.metadata || {}
+      return { key, name: String(ent?.accountId || m.nickname || key), openid: String(m.openid || "") }
+    })
+}
+
 async function probeServed(opts = {}) {
   const list = (opts.slots && opts.slots.length ? opts.slots : defaultSlots()).slice(0, 40)
   const auth = readJsonSafe(join(configDir(), "plugin-auth.json")) || {}
   const entries = Object.entries(auth).filter(([k]) => k.startsWith("marvis"))
   if (!entries.length) throw new Error("没有可用的 marvis 账号")
-  const [key, ent] = entries[0]
+  // 选号：opts.account 可以是 key（marvis / marvis#xxx）或 openid；都不给就用第一个
+  let picked = entries[0]
+  if (opts.account) {
+    const want = String(opts.account).toLowerCase()
+    const hit = entries.find(([k, e]) => {
+      const m = e?.metadata || {}
+      return (
+        k.toLowerCase() === want ||
+        String(e?.accountId || "").toLowerCase() === want ||
+        String(m.openid || "").toLowerCase() === want
+      )
+    })
+    if (!hit) throw new Error(`没找到账号：${opts.account}`)
+    picked = hit
+  }
+  const [key, ent] = picked
   const meta0 = ent.metadata || {}
   const acct = {
     openid: String(meta0.openid || ""),
@@ -371,17 +397,17 @@ async function probeServed(opts = {}) {
       map[slot] = { served: "", status: 0, error: String(e?.message ?? e).slice(0, 120), same: false }
     }
   }
-  const out = { at: new Date().toISOString(), account: ent.accountId || key, map }
+  const out = { at: new Date().toISOString(), account: String(ent.accountId || meta0.nickname || key), accountKey: key, map }
   servedCache = out
   try { writeFileSync(servedFile(), JSON.stringify(out, null, 2)) } catch {}
   return out
 }
 
-function servedPayload(refresh, all) {
+function servedPayload(refresh, all, account) {
   const cache = readServedCache()
   const stale = !cache || !cache.at || Date.now() - Date.parse(cache.at) > SERVED_TTL_MS
   if ((refresh || stale) && !servedProbing) {
-    servedProbing = probeServed({ slots: all ? allSlots() : defaultSlots() })
+    servedProbing = probeServed({ slots: all ? allSlots() : defaultSlots(), account })
       .catch(() => {})
       .finally(() => { servedProbing = null })
   }
@@ -397,7 +423,14 @@ function servedPayload(refresh, all) {
       probed: !!rec,
     }
   })
-  return { at: cache?.at || null, account: cache?.account || null, probing: !!servedProbing, stale, rows }
+  return {
+    at: cache?.at || null,
+    account: cache?.account || null,
+    accounts: probeAccountChoices(),
+    probing: !!servedProbing,
+    stale,
+    rows,
+  }
 }
 
 /** 账号列表 + 额度（magpie 的 plugin-auth.json / logins.json + 上游钱包） */
@@ -638,7 +671,9 @@ async function handle(req, res) {
     try {
       const refresh = /[?&]refresh=1/.test(url)
       const all = /[?&]all=1/.test(url)
-      sendJson(res, 200, servedPayload(refresh, all))
+      const mAcc = /[?&]account=([^&]*)/.exec(url)
+      const account = mAcc ? decodeURIComponent(mAcc[1]) : ""
+      sendJson(res, 200, servedPayload(refresh, all, account))
     } catch (e) {
       sendJson(res, 500, { ok: false, error: String(e?.message ?? e).slice(0, 200) })
     }
