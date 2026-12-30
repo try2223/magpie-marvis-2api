@@ -43,38 +43,35 @@ function req(system) {
   }
 }
 
-test("三级链路：清洗 → 兜底 → 降级为 user（每次都被 403 时走满三级）", async () => {
-  const key = process.env.MAGPIE_CONFIG
+test("默认：发送前就折 system → 上游 403 时不再重试（已经没有 system 可换）", async () => {
   const s = stub(() => blocked())
   try {
     const r = req("You are a helpful assistant.")
     const describe = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
     const res = await describe.fetch(r.url, r.init)
     assert.equal(res.status, 403)
-    // 第 1 次原样（清洗后）→ 403；第 2 次兜底首行 → 403；第 3 次降级 user → 403
-    assert.ok(s.calls.length >= 2, `至少要重试一次，实际 ${s.calls.length}`)
-    const last = JSON.parse(s.calls[s.calls.length - 1].init.body)
-    if (s.calls.length >= 3) {
-      assert.ok(!last.messages.some((m) => m.role === "system" || m.role === "developer"), "降级后不应再有 system/developer")
-      assert.equal(last.messages[0].role, "user")
-    }
+    assert.equal(s.calls.length, 1, `默认折完只打一发，实际 ${s.calls.length}`)
+    const sent = JSON.parse(s.calls[0].init.body)
+    assert.ok(!sent.messages.some((m) => m.role === "system" || m.role === "developer"), "发给上游的请求不应再有 system/developer")
+    assert.equal(sent.messages[0].role, "user")
   } finally {
     s.restore()
   }
 })
 
-test("降级成功则返回 200，且发给上游的最后一次没有 system", async () => {
-  const s = stub((n) => (n === 1 ? blocked() : ok()))
+test("默认：第一次发给上游就没有 system，原内容保留在 user 消息里（带常量前缀）", async () => {
+  const s = stub(() => ok())
   try {
-    const r = req("You are Claude Code, Anthropic's official CLI for Claude.")
+    const r = req("You are Claude Code, Anthropic's official CLI tool for Claude.")
     const describe = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
     const res = await describe.fetch(r.url, r.init)
     assert.equal(res.status, 200)
-    const last = JSON.parse(s.calls[s.calls.length - 1].init.body)
-    console.error("DBG calls=", s.calls.length, JSON.stringify((last.messages||[]).map((m)=>m.role)))
-    assert.ok(!last.messages.some((m) => m.role === "system" || m.role === "developer"))
-    assert.equal(last.messages[0].role, "user")
-    assert.match(last.messages[0].content, /Claude Code/, "原 system 内容要保留在 user 消息里")
+    assert.equal(s.calls.length, 1, "折完一次就 200，不重试")
+    const sent = JSON.parse(s.calls[0].init.body)
+    assert.ok(!sent.messages.some((m) => m.role === "system" || m.role === "developer"))
+    assert.equal(sent.messages[0].role, "user")
+    assert.ok(sent.messages[0].content.startsWith("（以下为本次会话的设定与背景信息）\n"), "垫常量前缀")
+    assert.match(sent.messages[0].content, /Claude Code/, "原 system 内容要保留")
   } finally {
     s.restore()
   }

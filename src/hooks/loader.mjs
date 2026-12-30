@@ -186,8 +186,12 @@ function firstLineOption(input, options) {
     }
   }
   const always = switched("first_line_always", false)
+  // 三个 first_line_* 开关 0.5.12 起不再显示在面板，但代码与默认值保持原样（都是原来的默认）：
+  //   · system_to_user 开   → 发送前折 system（主路径，首行这条链路用不上）
+  //   · system_to_user 关   → 回到原来的三级兜底（清洗首行 → 403 换句 → 降级）
   const blocked = switched("first_line_fallback", true)
   const sanitize = switched("first_line_sanitize", true)
+  // 0.5.12 起默认开；老装首次启动时由 qimei-service 强制写成 true（见 systemToUserForced）
   const systemToUser = switched("system_to_user", true)
   const mode = always ? "always" : blocked ? "blocked" : "off"
   // 403 重试用「另一句」：用户自定义了就用用户那句（保持可控），否则用内置第二句
@@ -327,7 +331,22 @@ function sanitizeBlockedFirstLine(json, text) {
  * 变成**最前面一条独立的 user 消息**，再删掉原来的 system 类内容。
  * 上游连「任何 system 都不要」时用这条；代价是指令权重低于 system。
  */
-function systemToUserBody(json) {
+/**
+ * 折叠后垫在最前面的常量说明行（0.5.12）。
+ * 目的只有一个：把原 system 的第一句顶到第二行——万一上游把「首行黑名单」从 system
+ * 扩到任何消息的首行，这一行能挡住。它本身不含任何指令语气，也不随请求变化（不影响缓存）。
+ */
+export const DEEPEN_PREFIX = "（以下为本次会话的设定与背景信息）\n"
+
+/**
+ * 把请求里的 system / developer 折成最前面一条独立 user 消息（0.5.12 起的默认路径）。
+ * 与 403 后的第三级兜底是同一个函数，只是多垫一行 DEEPEN_PREFIX。
+ */
+export function foldSystemToUser(json) {
+  return systemToUserBody(json, DEEPEN_PREFIX)
+}
+
+function systemToUserBody(json, prefix = "") {
   if (!json || typeof json !== "object") return json
   const textOf = (c) => {
     if (typeof c === "string") return c
@@ -352,8 +371,23 @@ function systemToUserBody(json) {
   parts.push(...top)
   if (!parts.length && rest.length === (json.messages || []).length) return json
 
+  const content = prefix + parts.join("\n\n")
   const out = { ...json }
-  if (Array.isArray(json.messages)) out.messages = [{ role: "user", content: parts.join("\n\n") }, ...rest]
+  if (Array.isArray(json.input)) {
+    // Responses 协议：instructions 折成 input 最前的一条 user 消息
+    out.input = [{ role: "user", content: [{ type: "input_text", text: content }] }, ...json.input]
+  } else if (typeof json.input === "string") {
+    // input 是裸字符串的形态：包成一条 user 消息再拼
+    out.input = [
+      { role: "user", content: [{ type: "input_text", text: content }] },
+      { role: "user", content: json.input },
+    ]
+  } else if (Array.isArray(json.messages)) {
+    out.messages = [{ role: "user", content }, ...rest]
+  } else {
+    // 只有顶层 system/instructions、没有消息数组的畸形体：无法折叠，原样返回（留给 403 路径）
+    return json
+  }
   delete out.instructions
   delete out.system
   return out
@@ -714,8 +748,10 @@ export function loaderHook(input, options = {}) {
         const retryWithFallbackFirstLine = async (json, text2) => {
           const next = withFirstLineInBody(json, text2 || firstLine.text)
           if (next === json) return null // 三处都找不到 system 文本，无从下手
+          // 0.5.12：重试也必须走折叠——否则 system 还在，按当前上游规则必然再 403（白打一次）
+          const retryBody = firstLine.systemToUser !== false ? foldSystemToUser(next) : next
           try {
-            const retry = await callUpstream(JSON.stringify(next))
+            const retry = await callUpstream(JSON.stringify(retryBody))
             if (process.env.MARVIS_DEBUG_RETRY === "1" && !retry.ok) {
               const bt = await retry.clone().text().catch(() => "")
               try { console.error("[marvis][retry] status=" + retry.status + " model=" + JSON.parse(JSON.stringify(json)).model + " body=" + bt.slice(0, 120)) } catch {}
@@ -843,7 +879,7 @@ export function loaderHook(input, options = {}) {
                 throw err
               }
               // ① 主动清洗：首行命中上游黑名单就换掉（不等 403），默认开
-              if (firstLine.sanitize !== false && firstLine.mode !== "always") {
+              if (firstLine.systemToUser === false && firstLine.sanitize !== false && firstLine.mode !== "always") {
                 const cleaned = sanitizeBlockedFirstLine(json, firstLine.text)
                 if (cleaned !== json) {
                   json = cleaned
@@ -854,7 +890,7 @@ export function loaderHook(input, options = {}) {
                 }
               }
               // ② mode=always：用户明确要求「每个请求都换成我填的那句」
-              if (firstLine.mode === "always") {
+              if (firstLine.systemToUser === false && firstLine.mode === "always") {
                 const forced = withFirstLineInBody(json, firstLine.text)
                 if (forced !== json) {
                   json = forced
@@ -867,6 +903,18 @@ export function loaderHook(input, options = {}) {
               if (!loggedSigs.has(sig)) {
                 loggedSigs.add(sig)
                 console.log("[marvis] 首行命中上游黑名单，已本地替换为通用句（未发 403 请求）")
+              }
+            }
+            // ③ 0.5.12：发送前就把 system 折成 user（默认路径）。
+            //   上游 2026-12-28 起拒绝任何非空 system/developer（403 4100406）——换首行、
+            //   换兜底句都救不了，只有去掉 system 角色本身才行。放这里做，后面 403 分支
+            //   就不会因为 system 再撞一次；requestJson 同步成折后的体，避免重试逻辑又折一遍。
+            if (firstLine.systemToUser !== false && unavailableModel === null) {
+              const folded = foldSystemToUser(json)
+              if (folded !== json) {
+                json = folded
+                requestJson = folded
+                changed = true
               }
             }
             if (changed) body = JSON.stringify(json)
@@ -999,7 +1047,10 @@ export function loaderHook(input, options = {}) {
             fallback = "retried_still_blocked"
           }
           // 第三级：不管前面是“清洗后直接 403”还是“兜底重试仍 403”，都把 system 降级成独立 user 再试一次
-          if (firstLine.systemToUser !== false && requestJson) {
+          // 第三级（403 后把 system 折成 user）不再受 system_to_user 开关管：
+          // 开关只决定「发送前是否就折」（0.5.12 新语义）；关掉它 = 回到原来的三级兜底，
+          // 这一级正是三级里的第三级，必须还在。
+          if (requestJson) {
             const converted = systemToUserBody(requestJson)
             if (converted !== requestJson) {
               try {

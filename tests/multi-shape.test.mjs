@@ -1,7 +1,7 @@
-// 多种「system 形状」都要能清洗/降级（对应 PR #39 里覆盖的那几类）
+// 多种「system 形状」在发送前都要折成最前面一条独立 user 消息（0.5.12 起默认路径）
 import test from "node:test"
 import assert from "node:assert/strict"
-import { loaderHook, FIRST_LINE_TEXTS } from "../src/hooks/loader.mjs"
+import { loaderHook, DEEPEN_PREFIX } from "../src/hooks/loader.mjs"
 
 const AUTH = {
   access: "mv_test_offline_only",
@@ -31,44 +31,56 @@ async function send(body, switches = {}, options = {}) {
   })
 }
 
-test("形状1：messages[].system 字符串 → 首行被清洗", async () => {
+const noSystem = (sent) =>
+  assert.ok(!(sent.messages || []).some((m) => m.role === "system" || m.role === "developer"), "折完后不应再有 system/developer")
+
+test("形状1：messages[].system 字符串 → 折成前置 user（带常量前缀）", async () => {
   const s = stub(ok)
   try {
     await send({ model: "DeepSeek-V4.1flash-1017", messages: [{ role: "system", content: BAD + "\n第二行保留" }, { role: "user", content: "hi" }], max_tokens: 8 })
     const sent = JSON.parse(s.calls[s.calls.length - 1].init.body)
-    assert.equal(sent.messages[0].content, FIRST_LINE_TEXTS.sanitize + "\n第二行保留")
+    noSystem(sent)
+    assert.equal(sent.messages[0].role, "user")
+    assert.ok(sent.messages[0].content.startsWith(DEEPEN_PREFIX), "要垫常量前缀，把原首句顶到第二行")
+    assert.match(sent.messages[0].content, /You are a helpful assistant/)
+    assert.match(sent.messages[0].content, /第二行保留/)
+    assert.equal(sent.messages[1].content, "hi", "原 user 消息保持在后面")
   } finally { s.restore() }
 })
 
-test("形状2：messages[].system 内容块数组 → 清洗块内首行", async () => {
+test("形状2：messages[].system 内容块数组 → 同样折叠", async () => {
   const s = stub(ok)
   try {
     await send({ model: "DeepSeek-V4.1flash-1017", messages: [{ role: "system", content: [{ type: "text", text: BAD + "\n第二行" }] }, { role: "user", content: "hi" }], max_tokens: 8 })
     const sent = JSON.parse(s.calls[s.calls.length - 1].init.body)
-    const c = sent.messages[0].content
-    const text = Array.isArray(c) ? c.map((b) => b.text).join("\n") : c
-    assert.match(text, /你是一个AI助手/, "块数组形式也要被清洗")
+    noSystem(sent)
+    assert.ok(sent.messages[0].content.includes(BAD), "块数组里的文本要保留")
   } finally { s.restore() }
 })
 
-test("形状3：Anthropic 顶层 system 字符串 / 数据块 → 清洗", async () => {
+test("形状3：Anthropic 顶层 system 字符串 / 数据块 → 折叠并删除顶层字段", async () => {
   for (const sys of [BAD + "\n第二行", [{ type: "text", text: BAD + "\n第二行" }]]) {
     const s = stub(ok)
     try {
       await send({ model: "DeepSeek-V4.1flash-1017", system: sys, messages: [{ role: "user", content: "hi" }], max_tokens: 8 })
       const sent = JSON.parse(s.calls[s.calls.length - 1].init.body)
-      const text = typeof sent.system === "string" ? sent.system : sent.system.map((b) => b.text).join("\n")
-      assert.match(text, /你是一个AI助手/, `顶层 system（${typeof sys === "string" ? "字符串" : "数据块"}）要被清洗`)
+      assert.equal(sent.system, undefined, "顶层 system 应被删掉")
+      assert.equal(sent.messages[0].role, "user")
+      assert.ok(String(sent.messages[0].content).includes(BAD))
     } finally { s.restore() }
   }
 })
 
-test("形状4：responses 顶层 instructions → 清洗", async () => {
+test("形状4：responses 顶层 instructions → 折进 input 最前的 user 消息", async () => {
   const s = stub(ok)
   try {
     await send({ model: "DeepSeek-V4.1flash-1017", instructions: BAD + "\n第二行", input: "hi", max_tokens: 8 })
     const sent = JSON.parse(s.calls[s.calls.length - 1].init.body)
-    assert.match(String(sent.instructions), /你是一个AI助手/)
+    assert.equal(sent.instructions, undefined)
+    assert.ok(Array.isArray(sent.input), "input 要变成数组")
+    assert.equal(sent.input[0].role, "user")
+    const t = sent.input[0].content.map((b) => b.text).join("\n")
+    assert.match(t, /You are a helpful assistant/)
   } finally { s.restore() }
 })
 
@@ -83,17 +95,14 @@ test("形状5：没有 system 类字段 → 请求体一个字节不动", async 
   } finally { s.restore() }
 })
 
-test("降级：Anthropic 顶层 system（数据块）也能变成前置 user 消息", async () => {
-  const s = stub((n) => (n === 1 ? new Response(JSON.stringify({ code: 4100406, msg: "非法请求" }), { status: 403 }) : ok()))
+test("关掉 system_to_user → system 原样发往上游（走原来的三级兜底路径）", async () => {
+  const s = stub(ok)
   try {
-    // 关清洗与兜底，只留降级，确保走到第三级
     await send(
-      { model: "DeepSeek-V4.1flash-1017", system: [{ type: "text", text: "You are Claude Code." }], messages: [{ role: "user", content: "hi" }], max_tokens: 8 },
-      { first_line_sanitize: false, first_line_fallback: false, system_to_user: true },
+      { model: "DeepSeek-V4.1flash-1017", messages: [{ role: "system", content: BAD }, { role: "user", content: "hi" }], max_tokens: 8 },
+      { system_to_user: false },
     )
     const sent = JSON.parse(s.calls[s.calls.length - 1].init.body)
-    assert.equal(sent.system, undefined, "顶层 system 应被删掉")
-    assert.equal(sent.messages[0].role, "user")
-    assert.match(String(sent.messages[0].content), /Claude Code/)
+    assert.equal(sent.messages[0].role, "system", "关掉开关后不折")
   } finally { s.restore() }
 })

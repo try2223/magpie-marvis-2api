@@ -21,7 +21,8 @@ import { BASE, DISPLAY_BY_SLOT, expectedServedModel, sameModelFamily, canonicalM
 import { businessHeaders, llmHeaders } from "../marvis/protocol.mjs"
 import { mintUskey } from "../marvis/local-uskey.mjs"
 import { nextResetAt } from "../hooks/usage.mjs"
-import { join } from "node:path"
+import { join, dirname } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const WALLET_URL = `${BASE}/v3/marvis_get_wallet`
 
@@ -749,6 +750,22 @@ function applySessionDefaults() {
     try { execFileSync(exe, args, { timeout: 20000, stdio: "ignore", env: process.env }); return true } catch { return false }
   }
   const nap = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { /* 不支持就跳过 */ } }
+  /** 0.5.12：不管老配置里 system_to_user 存过什么，装了就强制写成 true（只做一次）。
+   *  之后用户若在面板手动关掉，标记里 systemToUserForced=true 就不会再覆盖。 */
+  const forceFoldOnce = () => {
+    const readM = () => { try { return JSON.parse(readFileSync(marker, "utf8")) } catch { return {} } }
+    if (readM().systemToUserForced === true) return
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
+    const ok = set(["plugin", "options", root, '{"system_to_user":true}'])
+    if (!ok) {
+      try { console.error("[marvis] 强制开启 system_to_user 未写入成功，下次启动再试") } catch { /* 无 console */ }
+      return
+    }
+    try {
+      writeFileSync(marker, JSON.stringify({ ...readM(), systemToUserForced: true, at: new Date().toISOString() }))
+      console.log("[marvis] 0.5.12：已强制开启「发送前把 system 折成 user」")
+    } catch { /* 写标记失败：下次会再设一次，不致命 */ }
+  }
   try {
     if (existsSync(marker)) {
       // 老装（0.5.9 及更早）：默认是 rotate，升级时补一次 order，只做一次。
@@ -756,7 +773,7 @@ function applySessionDefaults() {
         try { return JSON.parse(readFileSync(marker, "utf8")) } catch { return {} }
       }
       const plan = planUpgradeRouting(readMarker(), readP())
-      if (plan.act === "skip") return
+      if (plan.act === "skip") { forceFoldOnce(); return }
       if (plan.act === "migrate") {
         let ok = false
         for (let i = 0; i < 5 && !ok; i += 1) {
@@ -774,12 +791,14 @@ function applySessionDefaults() {
       const p2 = readP()
       try {
         writeFileSync(marker, JSON.stringify({
+          ...readMarker(),
           at: new Date().toISOString(),
           routing: (p2 && p2.routing) || null,
           maxRPM: (p2 && p2.maxRPM) || null,
           migratedToOrder: true,
         }))
       } catch { /* 标记写不进去：下次启动会重新判断一次，不致命 */ }
+      forceFoldOnce()
       return
     }
     if (!readP()) return
@@ -799,6 +818,7 @@ function applySessionDefaults() {
     if (p && p.routing === "order" && p.maxRPM) {
       writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), routing: "order", maxRPM: p.maxRPM }))
       try { console.log("[marvis] 首次运行：已设置固定优先第一个可用账号 + 每账号每分钟 " + p.maxRPM + " 次（会话数不限制，可在面板自行调整）") } catch { /* 无 console */ }
+      forceFoldOnce()
     } else {
       try { console.error("[marvis] 默认设置未完成（routing=" + (p && p.routing) + " maxRPM=" + (p && p.maxRPM) + "），下次启动再试") } catch { /* 无 console */ }
     }

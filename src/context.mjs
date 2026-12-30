@@ -195,54 +195,17 @@ export const FIRST_LINE_OPTION_KEY = "提示词首行替换"
 
 export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
-    key: "first_line_sanitize",
-    label: "Clean blocked first lines before sending",
-    labels: {
-      zh: "发送前清洗被上游拉黑的首行（推荐）",
-      "zh-TW": "傳送前清洗被上游封鎖的首行（推薦）",
-    },
-    default: true,
-    placement: "top",
-    confirm: "命中上游黑名单的首行（如 You are a helpful assistant. / Claude Code / Cursor）会在本地被换成通用句，不再先撞一次 403。",
-    confirms: {
-      zh: "命中上游黑名单的首行（如 You are a helpful assistant. / Claude Code / Cursor）会在本地被换成通用句，不再先撞一次 403。",
-    },
-  }),
-
-  Object.freeze({
-    key: "first_line_fallback",
-    label: "Rewrite the first line when the upstream refuses it (403)",
-    labels: {
-      zh: "被上游拒绝时改写首行（403 时兜底重发）",
-      "zh-TW": "被上游拒絕時改寫首行（403 時兜底重發）",
-    },
-    default: true,
-    placement: "top",
-  }),
-
-  Object.freeze({
     key: "system_to_user",
-    label: "Auto-downgrade system to a user message when still blocked",
+    label: "Fold system into a user message before sending",
     labels: {
-      zh: "仍被拒时自动降级 system 为 user",
-      "zh-TW": "仍被拒時自動降級 system 為 user",
+      zh: "发送前把 system 折成 user 消息",
+      "zh-TW": "傳送前把 system 折成 user 訊息",
     },
     default: true,
     placement: "top",
-    confirm: "首行清洗和兜底都被拒时，自动把整段 system 改成最前面一条 user 消息再试一次。指令权重会低于 system，严格 JSON/工具约束可能变松。",
+    confirm: "上游自 2026-12-28 起拒绝任何非空 system 消息（403 4100406）。开启后发送前先把整段 system 折成最前面一条 user 消息；关掉则走原来的三级兜底（清洗首行 → 403 换句 → 折 user）。",
     confirms: {
-      zh: "首行换了还被拒时，会把整段 system 改成最前面一条 user 消息重试一次。指令权重会低于 system，严格 JSON/工具约束可能变松。",
-    },
-  }),
-  Object.freeze({
-    key: "first_line_always",
-    label: "Rewrite the first line of every request",
-    labels: { zh: "每个请求都改写首行（文本在「选项」里）" },
-    default: false,
-    placement: "top",
-    confirm: "Every request will have its system prompt's first line replaced, including the ones that would work as they are.",
-    confirms: {
-      zh: "之后每个请求的 system 首行都会被换掉，包括本来能正常通过的那些。",
+      zh: "发送前会把整段 system 折成最前面一条独立 user 消息（内容不改）。关掉则回到三级兜底（清洗首行 → 403 换句 → 折成 user）。",
     },
   }),
 

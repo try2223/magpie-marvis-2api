@@ -27,7 +27,7 @@ test("auth.options 里确实带着这几个开关（卡片上才有一行可点�
   const auth = authHooks({}, {})
   assert.ok(Array.isArray(auth.options), "auth.options 必须是数组，否则 magpie 一个开关都不画")
   const keys = auth.options.map((o) => o.key)
-  assert.deepEqual(keys, ["first_line_sanitize", "first_line_fallback", "system_to_user", "first_line_always", "qimei_fresh"])
+  assert.deepEqual(keys, ["system_to_user", "qimei_fresh"])
   assert.equal(PLUGIN_OPTIONS, auth.options, "同一份声明，别在别处再抄一遍")
 })
 
@@ -92,10 +92,12 @@ test("两个开关都要置顶（placement: \"top\"）—— 排在路由/模型
   }
 })
 
-test("默认值就是「被拦才兜底」：fallback 开、always 关", () => {
+test("默认值：折 system 开（老装首次启动会被强制写成 true）、qimei_fresh 关；首行三开关已隐藏", () => {
   const byKey = Object.fromEntries(PLUGIN_OPTIONS.map((o) => [o.key, o]))
-  assert.equal(byKey.first_line_fallback.default, true, "默认要能在没配置时救回 403")
-  assert.equal(byKey.first_line_always.default, false, "默认不能改写所有请求")
-  assert.ok(byKey.first_line_always.confirm, "always 会改掉每个请求，值得一次二次确认")
+  assert.equal(byKey.system_to_user.default, true, "默认开；关掉则走原来的三级兜底")
+  assert.ok(byKey.system_to_user.confirm, "关掉会退回三级兜底，值得二次确认")
   assert.equal(byKey.qimei_fresh.default, false, "默认关（用固定 qimei）；打开 = 强制每请求新 qimei")
+  assert.equal(byKey.first_line_fallback, undefined, "0.5.12 起三个 first_line_* 开关已移除")
+  assert.equal(byKey.first_line_sanitize, undefined, "0.5.12 起三个 first_line_* 开关已移除")
+  assert.equal(byKey.first_line_always, undefined, "0.5.12 起三个 first_line_* 开关已移除")
 })

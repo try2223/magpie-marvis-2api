@@ -62,10 +62,15 @@ function stubFetch(handler) {
  * @param {object} [switches] provider 卡片上的开关（auth.options 的 key → 布尔）；
  *                            没给 = 插件默认（first_line_fallback 开、first_line_always 关）
  */
+// 0.5.12 起默认走「发送前把 system 折成 user」；这个文件里的用例测的是更早的首行清洗/兜底逻辑，
+// 所以默认把 system_to_user 关掉、两个首行开关打开（单个用例可以用 switches 覆盖）。
+const LEGACY_SWITCHES = { system_to_user: false, first_line_sanitize: true, first_line_fallback: true }
+
 async function loaderOf(options, switches) {
+  const sw = { ...LEGACY_SWITCHES, ...(switches || {}) }
   const input = {
     magpie: {
-      option: (_provider, key) => (switches && key in switches ? switches[key] : undefined),
+      option: (_provider, key) => (key in sw ? sw[key] : undefined),
     },
   }
   const describe = await loaderHook(input, options)(async () => AUTH)
@@ -638,13 +643,17 @@ test("默认 blocked：403 后换兜底首行重试一次，第二次仍 403 才
     ]
     req.init.body = JSON.stringify(body)
     const res = await (await loaderOf({}, { system_to_user: false, first_line_sanitize: false })).fetch(req.url, req.init)
-    assert.equal(s.calls.length, 2, "被拦之后要重试一次（一次原样、一次兜底）")
+    // 0.5.12：第三级（403 后折成 user）不再受 system_to_user 管，所以这里走满三级：
+    // 原样 → 换兜底首行 → system 折成 user，三次都 403 才报 content_filtered
+    assert.equal(s.calls.length, 3, "走满三级：原样、换兜底、折 user")
     const retried = JSON.parse(s.calls[1].init.body)
     assert.equal(
       retried.messages[0].content,
       FIRST_LINE_TEXTS.retry + "\nExtra line stays.",
       "兜底句不含任何 agent 产品名；第二行原样保留",
     )
+    const third = JSON.parse(s.calls[2].init.body)
+    assert.ok(!third.messages.some((m) => m.role === "system" || m.role === "developer"), "第三级没有 system 了")
     assert.equal(res.status, 403)
     assert.equal((await res.json()).error.code, "content_filtered", "两次都被拦时才给诊断")
   } finally {
@@ -701,7 +710,8 @@ test("403 时首行已经是兜底第二句 → 不重试（只打一次）", as
     req.init.body = JSON.stringify(body)
     const res = await (await loaderOf({}, { system_to_user: false, first_line_sanitize: false })).fetch(req.url, req.init)
     assert.equal(res.status, 403)
-    assert.equal(s.calls.length, 1, "首行已经是兜底句了，重试也一样被拦，不再白打一次")
+    // 首行已是兜底句 → 跳过第二级；但第三级（折成 user）仍会打一次（0.5.12 起不受开关管）
+    assert.equal(s.calls.length, 2, "跳过第二级（换句），只走第三级（折 user）")
   } finally {
     s.restore()
   }
@@ -1031,7 +1041,9 @@ test("issue #34：403 兜底重试成功后，响应头也要写展示名（不�
     const body = JSON.parse(req.init.body)
     body.messages = [{ role: "system", content: "You are a helpful assistant." }, ...body.messages]
     req.init.body = JSON.stringify(body)
-    const res = await (await loaderOf()).fetch(req.url, req.init)
+    // 0.5.12 起默认发送前就折 system（不会再有 403）；这条测的是旧的「403 后换首行重试」路径，
+    // 所以显式关掉折 system、关掉清洗，只留首行兜底重试。
+    const res = await (await loaderOf(undefined, { first_line_sanitize: false, first_line_fallback: true, system_to_user: false })).fetch(req.url, req.init)
     assert.equal(res.status, 200)
     assert.ok(s.calls.length >= 2, "应当重试过一次")
     assert.equal(res.headers.get("x-marvis-actual-model"), "DeepSeek-V4.1flash-1017")
