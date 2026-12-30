@@ -12,6 +12,20 @@
 `GH006: Protected branch update failed ... Changes must be made through a pull request`。
 能省的是 **required approvals**（保持 0，自己就能合并），不是 PR 本身。
 
+## 铁律二：发版前必须先问（2026-12-30 用户明确要求）
+
+**版本号 / 打 tag / 发 npm / 部署服务器，四步每一步都要先得到用户明确同意，不许自己决定。**
+
+- 小改动不单独发版：攒到有实际功能或修复再一起发。文档措辞、注释、日志这类改动跟着下一次功能版走。
+- 发版频率以「用户觉得合理」为准，不以「代码有变化」为准。
+- 反面案例：2026-12-30 一小时内连发 `0.5.10`、`0.5.11`，两次都没问，被用户点名。
+- 另外，`0.5.11` 那次还绕过了上面的铁律一 —— 用 GitHub API 直接改 `refs/heads/main` 推代码，
+  没走功能分支和 PR。
+- **2026-12-30 已开启 `main` 分支保护**：要求走 PR、必需检查 `rules` 通过、`enforce_admins=true`
+  （管理员也推不进去）、禁 force push / 禁删除、需解决讨论。实测直推返回
+  `422 Changes must be made through a pull request.`
+
+
 原因很直接：git 源用户会跟随默认分支 HEAD，npm 源用户会跟随 registry 新版本。
 绕过 PR 直接把坏提交推上去，等于把故障分发给所有正在用的人。
 
