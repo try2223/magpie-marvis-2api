@@ -193,3 +193,11 @@ test("repackHistory：历史 tool_calls / tool_use / tool_choice 里被打包的
   assert.deepEqual(block.input, { tool_name: "Edit", arguments: { path: "/y" } })
   assert.equal(json.tool_choice.function.name, PACKED_TOOL_NAME)
 })
+
+test("单个 invoke_mcp_tool 不重复打包（原样放行）", () => {
+  const t = { type: "function", function: { name: PACKED_TOOL_NAME, description: "d", parameters: { type: "object", properties: {} } } }
+  const out = packTools([t])
+  assert.equal(out.packed, false)
+  assert.equal(out.tools.length, 1)
+  assert.equal(out.tools[0], t)
+})
