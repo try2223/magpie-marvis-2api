@@ -505,7 +505,6 @@ function renderAccounts(d) {
       quota = '<div class="err">额度读取失败：' + esc(u.error || '未知') + '</div>'
     }
     const expStr = expiryText(a.expiresInMs, a.loginType)
-    const cd = a.cooldown || {}
     const statLine = '<div class="stat-line">' +
       '<span>今日 <b>' + Number(st.calls || 0) + '</b> 次</span>' +
       '<span>成功 ' + Number(st.ok || 0) + '</span>' +
@@ -525,7 +524,6 @@ function renderAccounts(d) {
         (a.enabled ? '<span class="tag on">已启用</span>' : '<span class="tag off">未启用</span>') +
         (loginLabel(a.loginType) ? '<span class="tag kind">' + loginLabel(a.loginType) + '</span>' : '') +
         (expStr ? '<span class="tag ' + (expStr.warn ? 'warn' : 'kind') + '">' + expStr.text + '</span>' : '') +
-        (cd.leftMs > 0 ? '<span class="tag cool">风控冷却 · 剩 ' + Math.ceil(cd.leftMs / 60000) + ' 分钟</span>' : '') +
         '<span class="acct-actions"><button class="ghost mini" data-toggle="' + (a.enabled ? 'off' : 'on') + '">' + (a.enabled ? '停用' : '启用') + '</button></span>' +
       '</div>' + quota + statLine + qline + '</div>'
   }).join("")

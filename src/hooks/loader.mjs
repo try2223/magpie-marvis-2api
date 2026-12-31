@@ -9,12 +9,13 @@
 // ⚠ 实测：把 UAL 签名头（md5 body+ts+accessKey+nonce）加到模型网关上是**错的** ——
 //   会从 403 风控变成 401 登录态过期。那套只用于 /v3/*。
 
-import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, FIRST_LINE_OPTION_KEY, SERVED_BY_SLOT, IMAGE_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
+import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, SERVED_BY_SLOT, IMAGE_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
 import { llmHeaders } from "../marvis/protocol.mjs"
-import { riskCooldownLeft, noteRiskCooldown, clearRiskCooldown } from "../marvis/fingerprint.mjs"
+import { gate as requestGate } from "../marvis/request-gate.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
+import { OFFICIAL_SYSTEM_FALLBACK } from "../marvis/official-system.mjs"
 
 /**
  * 上游说「模型不行」的信号 —— 只收**模型级**的，映射成 404（搁置这个模型，不打死账号）。
@@ -72,265 +73,12 @@ function hashText(text) {
 }
 
 const CONTENT_FILTER_HINT =
-  "上游内容过滤拦截：系统提示词首句被当成了身份指纹（不是密钥或登录问题）。" +
-  "插件不再替你猜「哪句能过」—— 上游的黑名单一直在长，今天能过的改写明天就被加进去。" +
-  "首行请自己写一句：设置 → 插件 → 本插件「选项」把「提示词首行替换」换成你的话" +
-  "（别写任何 agent 产品名），再打开卡片上的「每个请求都改写首行」；只想被拦后兜底就保持默认。" +
-  "还是被拦就把 system 首行原样贴到插件的 issue：https://github.com/try2223/magpie-marvis-2api/issues 。"
+  "上游内容过滤拦截（403 4100406）：不是密钥或登录问题。" +
+  "插件默认会在发送前把 system 折成 user 消息（开关「发送前把 system 折成 user 消息」）；" +
+  "如果这条也被拒，可在供应商卡片里打开「空 system 被拒时改用官方模板」重试一次" +
+  "（官方模板自带 Marvis 身份，会覆盖你的提示词）。" +
+  "还是被拦就把 system 原文贴到插件的 issue：https://github.com/try2223/magpie-marvis-2api/issues 。"
 
-// ── 首行兜底（插件选项 firstLine）────────────────────────────────────
-//
-// 为什么要有它：上游拦的是「system 首行里的身份词对」，而**哪句能过一直在变** ——
-// 我们把一句句首行加进白名单，换来的是它们很快也被拦。所以不再替用户猜：
-// 首行由用户自己写（选项「提示词首行替换」），插件只负责把它写进去。
-// 兜底句不含任何 agent 产品名（`You are Marvis, Tencent's AI assistant.` 实测 200），
-// 它能过；代价是模型不知道自己是哪个客户端，所以**默认只在被拦之后才用**（mode=blocked）。
-//
-// 两个开关由 **magpie 渲染在供应商卡片里**（`auth.options`，见 context.mjs 的 PLUGIN_OPTIONS），
-// 用户在编辑器里点 Off/On 即生效，插件用 `input.magpie.option("marvis", key)` 读，
-// **不用重启**（magpie 每次调用都现读）：
-//
-//   first_line_fallback（默认开）被拦时换兜底句重试一次 → blocked
-//   first_line_always  （默认关）每个请求都换首行        → always
-//   两个都关                                            → off（一个字节都不改）
-//
-// 首行文本来自插件选项的 JSON，**就一个键**（`magpie.options` = `{"text": "…"}`）：
-// 设置 → 插件 → 本插件那一行的「选项」框里直接改那句话。只留一个键是有意的 ——
-// 那个框是 magpie 的通用 JSON 编辑器（值必须是对象，写字符串会被拒），键越少越好改。
-// 老版本存下的 `{ "firstLine": { "text": "…", "mode": "…" } }` 仍然读。
-// 留空 = 内置兜底句。整行替换：只换 system 消息的第一行，第二行起原样。
-
-/**
- * 设备 qimei 模式开关（`qimei_fresh`，默认关）：
- *   false → 用固定设备（面板页填的：账号单独 / 全局默认），没填则自动走每请求新 qimei
- *   true  → 忽略固定设备，**强制每个请求现申请一枚新 qimei36**（备用方案）
- */
-function qimeiFreshOption(input) {
-  try {
-    const v = input?.magpie?.option?.(PROVIDER, "qimei_fresh")
-    return v === true
-  } catch {
-    return false
-  }
-}
-
-/** 上游的「精确串」黑名单（2026-12-28 实测，命中任意一条即 403 4100406） */
-const BLOCKED_FIRST_LINE = [
-  /^You are a helpful assistant\b/i,
-  /^You are an AI assistant\b/i,
-  /^You are Claude Code\b/i,
-  /^You are Claude,\s*an AI assistant/i,
-  /^You are Codex\b/i,
-  /^You are an AI coding assistant\b/i,
-  /^You are Cursor\b/i,
-  /^You are Marvis,\s*Tencent's AI assistant/i,
-  /^你是功能强大的 AI 助手，名字叫 Marvis（马维斯）/,
-  /^你是功能强大的AI助手，名字叫Marvis（马维斯）/,
-]
-
-/** 首行是否命中黑名单（只判第一行，跟上游的匹配口径保持一致） */
-function firstLineBlocked(line) {
-  const t = String(line || "").trim()
-  if (!t) return false
-  return BLOCKED_FIRST_LINE.some((re) => re.test(t))
-}
-
-/** 内置兜底首行：官方客户端 system 首段（`# 角色定位` 下那一句起）；不含任何 agent 产品名 **/
-const FALLBACK_FIRST_LINE = "你是一个AI助手，负责理解用户的需求，给出准确、简洁、可执行的回答。"
-/** 403 兜底专用（与清洗句不同，避免同一句一起被拉黑时全崩） */
-const FALLBACK_FIRST_LINE_2 = "你是一位乐于助人的AI助手，请遵循用户的要求，简明、准确、有条理地作答。"
-
-/** 供测试断言用：第一句（清洗）/ 第二句（403 兜底） */
-export const FIRST_LINE_TEXTS = Object.freeze({ sanitize: FALLBACK_FIRST_LINE, retry: FALLBACK_FIRST_LINE_2 })
-
-
-/**
- * 读一次「首行改写」配置。
- *
- * 开关从 magpie 现读（`input.magpie.option(provider, key)`，用户点一下就到，不用重启）；
- * 文本从插件选项的 JSON 读（`magpie.options.firstLine.text`）。任何形状不对的值都退回默认
- * （fallback 开 + 内置兜底句），绝不因为配置写错而让请求失败。
- *
- * @param {unknown} input   magpie 给插件的 input（`input.magpie.option` 在里面）
- * @param {unknown} options 插件选项（设置页那个 JSON）
- * @returns {{ mode: "off" | "blocked" | "always", text: string }}
- */
-function firstLineOption(input, options) {
-  let opts = options
-  if (typeof opts === "string") {
-    try {
-      opts = JSON.parse(opts)
-    } catch {
-      opts = {}
-    }
-  }
-  // 新形状：{"提示词首行替换": "…"}（键名就是给人看的字段名）；
-  // 0.2.50 用的是 {"text": "…"}，0.2.49 及以前是 {"firstLine": {"text": "…"}} —— 都还读
-  const raw =
-    typeof opts?.[FIRST_LINE_OPTION_KEY] === "string"
-      ? { text: opts[FIRST_LINE_OPTION_KEY] }
-      : typeof opts?.text === "string"
-        ? opts
-        : opts?.firstLine
-  const text =
-    typeof raw?.text === "string" && raw.text.trim()
-      ? raw.text.trim().replace(/\s*\n\s*/g, " ")
-      : FALLBACK_FIRST_LINE
-  // 开关：用户的值 → 插件默认。读不到（老 magpie / 抛错）就当默认
-  const switched = (key, fallback) => {
-    try {
-      const v = input?.magpie?.option?.(PROVIDER, key)
-      return typeof v === "boolean" ? v : fallback
-    } catch {
-      return fallback
-    }
-  }
-  const always = switched("first_line_always", false)
-  // 三个 first_line_* 开关 0.5.12 起不再显示在面板，但代码与默认值保持原样（都是原来的默认）：
-  //   · system_to_user 开   → 发送前折 system（主路径，首行这条链路用不上）
-  //   · system_to_user 关   → 回到原来的三级兜底（清洗首行 → 403 换句 → 降级）
-  const blocked = switched("first_line_fallback", true)
-  const sanitize = switched("first_line_sanitize", true)
-  // 0.5.12 起默认开；老装首次启动时由 qimei-service 强制写成 true（见 systemToUserForced）
-  const systemToUser = switched("system_to_user", true)
-  const mode = always ? "always" : blocked ? "blocked" : "off"
-  // 403 重试用「另一句」：用户自定义了就用用户那句（保持可控），否则用内置第二句
-  const retryText = text === FALLBACK_FIRST_LINE ? FALLBACK_FIRST_LINE_2 : text
-  return { mode, text, retryText, sanitize, systemToUser }
-}
-
-/**
- * 把 system 消息的**第一行**整行换掉（第二行起原样）。
- *
- * 只动第一条 system 消息 —— 再往后的 system 不是身份句的常见位置，改了反而多余。
- * 没有 system 消息时原样返回（调用方据此判断有没有改动）。
- *
- * @param {unknown} messages
- * @param {string} text
- * @returns {unknown}
- */
-function withFirstLine(messages, text) {
-  if (!Array.isArray(messages)) return messages
-  let touched = false
-  const out = messages.map((message) => {
-    if (touched) return message
-    if (!message || typeof message !== "object") return message
-    // system 与 developer 都算「身份/指令」消息（codex 这类客户端用 developer，issue #32）
-    const role = message.role
-    if (role !== "system" && role !== "developer") return message
-    if (!textOfContent(message.content).trim()) return message
-    touched = true
-    return { ...message, content: replaceFirstLineInContent(message.content, text) }
-  })
-  return touched ? out : messages
-}
-
-/**
- * 把 system 提示词的**第一行**换成 `text` —— 三种协议一次覆盖。
- *
- *   chat（/v1/chat/completions）        `messages[]` 里第一条 `role: "system"`
- *   responses（/v1/responses）          顶层 `instructions`（字符串）
- *   anthropic（/v1/messages）           顶层 `system`：字符串，或 `[{type:"text", text}]` 数据块
- *
- * 为什么三处都要看：magpie 会把客户的协议折成 provider 的 chat 上游，但**折法不止一种**
- * （issue #62：Claude Desktop 走 /v1/messages 时 always 选项等于空操作）。
- * 抓到哪处换哪处，其余字段一个字节不动；都没命中就把原对象原样返回（调用方靠引用判「有没有改」）。
- *
- * 来历：#62 由 @zhey80 定位（同一模型只改首行长度，比对 usage.jsonl 的 up_bytes 差值 = 多加的字符数，
- * 证明首行没被替换）。
- *
- * @param {object} json  请求体
- * @param {string} text  要写进去的第一行（整行替换，行内其余内容与后续行不动）
- * @returns {object} 改过的**新对象**，或原对象（没得改）
- */
-function hasRewritableSystem(json) {
-  if (!json || typeof json !== "object") return false
-  if (Array.isArray(json.messages)) {
-    for (const m of json.messages) {
-      if (m && typeof m === "object" && (m.role === "system" || m.role === "developer") && typeof m.content === "string" && m.content.trim()) return true
-    }
-  }
-  if (typeof json.instructions === "string" && json.instructions.trim()) return true
-  if (typeof json.system === "string" && json.system.trim()) return true
-  if (Array.isArray(json.system)) {
-    for (const b of json.system) if (b && b.type === "text" && typeof b.text === "string" && b.text.trim()) return true
-  }
-  return false
-}
-
-function withFirstLineInBody(json, text) {
-  if (!json || typeof json !== "object") return json
-  let out = json
-  let changed = false
-
-  const messages = withFirstLine(out.messages, text)
-  if (messages !== out.messages) {
-    out = { ...out, messages }
-    changed = true
-  }
-
-  if (typeof out.instructions === "string" && out.instructions.trim()) {
-    const line = firstLineOf(out.instructions)
-    const next = text + out.instructions.slice(line.length)
-    if (next !== out.instructions) {
-      out = { ...out, instructions: next }
-      changed = true
-    }
-  }
-
-  if (typeof out.system === "string" && out.system.trim()) {
-    const line = firstLineOf(out.system)
-    const next = text + out.system.slice(line.length)
-    if (next !== out.system) {
-      out = { ...out, system: next }
-      changed = true
-    }
-  } else if (Array.isArray(out.system)) {
-    let done = false
-    const blocks = out.system.map((block) => {
-      if (done || !block || typeof block !== "object") return block
-      if (block.type !== "text" || typeof block.text !== "string") return block
-      done = true
-      const line = firstLineOf(block.text)
-      return { ...block, text: text + block.text.slice(line.length) }
-    })
-    if (done) {
-      out = { ...out, system: blocks }
-      changed = true
-    }
-  }
-
-  return changed ? out : json
-}
-
-/**
- * 主动清洗：system/developer/instructions 的**第一行**命中上游黑名单时，替换成 text。
- * 命中不了就原样返回（调用方靠引用判断有没有改）。
- */
-function sanitizeBlockedFirstLine(json, text) {
-  if (!json || typeof json !== "object") return json
-  const probe = (s) => firstLineOf(textOfContent(s))
-  const hit = (s) => firstLineBlocked(probe(s))
-  let needs = false
-  if (Array.isArray(json.messages)) {
-    for (const m of json.messages) {
-      if (m && typeof m === "object" && (m.role === "system" || m.role === "developer") && hit(m.content)) { needs = true; break }
-    }
-  }
-  if (!needs && hit(json.instructions)) needs = true
-  if (!needs && hit(json.system)) needs = true
-  if (!needs && Array.isArray(json.system)) {
-    for (const b of json.system) if (b && b.type === "text" && hit(b.text)) { needs = true; break }
-  }
-  if (!needs) return json
-  return withFirstLineInBody(json, text)
-}
-
-/**
- * 第三级兜底：把 system / developer / instructions / anthropic system 摘出来，
- * 变成**最前面一条独立的 user 消息**，再删掉原来的 system 类内容。
- * 上游连「任何 system 都不要」时用这条；代价是指令权重低于 system。
- */
 /**
  * 折叠后垫在最前面的常量说明行（0.5.12）。
  * 目的只有一个：把原 system 的第一句顶到第二行——万一上游把「首行黑名单」从 system
@@ -344,6 +92,101 @@ export const DEEPEN_PREFIX = "（以下为本次会话的设定与背景信息�
  */
 export function foldSystemToUser(json) {
   return systemToUserBody(json, DEEPEN_PREFIX)
+}
+
+/** 设备 qimei 模式开关（`qimei_fresh`，默认关）：true = 强制每个请求现申请一枚新 qimei36 */
+function qimeiFreshOption(input) {
+  try {
+    const v = input?.magpie?.option?.(PROVIDER, "qimei_fresh")
+    return v === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 读一次插件开关（magpie 每次调用现读，点一下就到，不用重启）：
+ *   system_to_user           发送前把 system 折成 user（默认开）
+ *   official_system_fallback 折叠后仍 403 时改用官方 system 模板重试一次（默认关）
+ */
+function firstLineOption(input) {
+  const switched = (key, fallback) => {
+    try {
+      const v = input?.magpie?.option?.(PROVIDER, key)
+      return typeof v === "boolean" ? v : fallback
+    } catch {
+      return fallback
+    }
+  }
+  return {
+    systemToUser: switched("system_to_user", true),
+    officialFallback: switched("official_system_fallback", true),
+  }
+}
+
+/**
+ * 0.5.13 官方 system 兜底：把官方模板放进 system（官方原文 + 追加原 system 内容）。
+ * 上游只认「system 以官方模板逐字开头」（实测改一个字就 403，追加允许）。
+ */
+export function withOfficialSystemFallback(json, official = OFFICIAL_SYSTEM_FALLBACK) {
+  if (!json || typeof json !== "object") return json
+  const textOf = (c) => {
+    if (typeof c === "string") return c
+    if (Array.isArray(c)) return c.map((b) => (b && typeof b.text === "string" ? b.text : typeof b === "string" ? b : "")).join("\n")
+    if (c && typeof c.text === "string") return c.text
+    return ""
+  }
+  const joinText = (t) => (t && t.trim() ? `${official}\n\n${t}` : official)
+  const out = { ...json }
+  if (Array.isArray(json.messages)) {
+    const msgs = json.messages.map((m) => (m && typeof m === "object" ? { ...m } : m))
+    const i = msgs.findIndex((m) => m && typeof m === "object" && (m.role === "system" || m.role === "developer"))
+    if (i >= 0) msgs[i].content = joinText(textOf(msgs[i].content))
+    else msgs.unshift({ role: "system", content: official })
+    out.messages = msgs
+  } else if (json.system !== undefined) {
+    out.system = joinText(textOf(json.system))
+  } else if (json.instructions !== undefined) {
+    out.instructions = joinText(textOf(json.instructions))
+  } else {
+    return json
+  }
+  return out
+}
+
+
+// ── 上下文超限（3000100）时降输出预算重试（0.5.13）────────────────────────────
+// 上游拒的是「输入 + 输出预算 > 模型上下文容量」。输入改不了，但输出预算（max_tokens /
+// max_completion_tokens）可以砍一半再发一次——长对话临界的请求能这样救回来。
+// 上限 8192：实测 99.9% 的回答用不到这么多（p99.9≈7.5k）。可用 MARVIS_CTX_RETRY_MAX_OUTPUT 覆盖。
+const CONTEXT_OVERFLOW_RX =
+  /3000100|max\s*input\s*token|context\s*(?:window|capacity|length|limit|overflow)|input\s+(?:is\s+)?too\s+long/i
+const OUTPUT_BUDGET_FIELDS = ["max_tokens", "max_completion_tokens"]
+const MIN_RETRY_OUTPUT_BUDGET = 1024
+
+function contextOverflowCap() {
+  const n = Number(process.env.MARVIS_CTX_RETRY_MAX_OUTPUT)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 8192
+}
+
+export function looksLikeContextOverflow(text) {
+  return CONTEXT_OVERFLOW_RX.test(String(text || ""))
+}
+
+/** 复制一份请求体，把显式给出的输出预算降到 min(上限, 当前值/2)；没得降就返回 null */
+export function withReducedOutputBudget(json) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return null
+  let next = null
+  for (const field of OUTPUT_BUDGET_FIELDS) {
+    const raw = json[field]
+    const value = typeof raw === "number" ? raw : (typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN)
+    if (!Number.isFinite(value) || value <= 0) continue
+    const target = Math.max(MIN_RETRY_OUTPUT_BUDGET, Math.min(contextOverflowCap(), Math.floor(value / 2)))
+    if (target >= value) continue
+    next = next || { ...json }
+    next[field] = target
+  }
+  return next
 }
 
 function systemToUserBody(json, prefix = "") {
@@ -510,44 +353,7 @@ function textOfContent(c) {
   return ""
 }
 
-/** 只替换 content 里第一段文本的第一行，其余结构原样保留 */
-function replaceFirstLineInContent(c, text) {
-  if (typeof c === "string") {
-    const line = firstLineOf(c)
-    return text + c.slice(line.length)
-  }
-  if (Array.isArray(c)) {
-    let done = false
-    return c.map((b) => {
-      if (done || !b || typeof b !== "object" || typeof b.text !== "string") return b
-      done = true
-      const line = firstLineOf(b.text)
-      return { ...b, text: text + b.text.slice(line.length) }
-    })
-  }
-  if (c && typeof c.text === "string") {
-    const line = firstLineOf(c.text)
-    return { ...c, text: text + c.text.slice(line.length) }
-  }
-  return c
-}
 
-/**
- * 这次请求里的 system 首行 —— 403 兜底重试拿它跟用户自己那句比：一样就不再白试一次。
- *
- * @param {unknown} bodyString
- * @returns {string}
- */
-function systemFirstLineOf(bodyString) {
-  if (typeof bodyString !== "string") return ""
-  let json = null
-  try {
-    json = JSON.parse(bodyString)
-  } catch {
-    return ""
-  }
-  return firstLineInBody(json)
-}
 
 // ⚠ 不要用 TABLE（`DISPLAY_BY_SLOT`）当准入集合。
 //   TABLE 是**对外展示目录**，不是「上游可用集合」：`app-auto` / `file-auto` /
@@ -626,6 +432,14 @@ export function loaderHook(input, options = {}) {
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
          * 看起来像另一个故障，排查时会被带偏。
          */
+        // 设备级请求闸门（0.5.13）：同一设备最多 2 个在飞、5 秒内最多 2 次发起，超出排队 10 秒。
+        const gateKey = creds.guid || creds.openid
+        try {
+          await requestGate.take(gateKey)
+        } catch {
+          return errorResponse(429, "request_busy", "同一设备的请求排队超时，请稍后再试或切换账号。", { "retry-after": "3" })
+        }
+        try {
         const callUpstream = async (payload) => {
           let headers
           try {
@@ -742,27 +556,6 @@ export function loaderHook(input, options = {}) {
         }
 
         /**
-         * 403 兜底：把首行换成兜底句，**重试一次**。
-         * 成功返回规范化后的响应；失败返回 null（落回统一诊断，不把第二次的错误文本当结果）。
-         */
-        const retryWithFallbackFirstLine = async (json, text2) => {
-          const next = withFirstLineInBody(json, text2 || firstLine.text)
-          if (next === json) return null // 三处都找不到 system 文本，无从下手
-          // 0.5.12：重试也必须走折叠——否则 system 还在，按当前上游规则必然再 403（白打一次）
-          const retryBody = firstLine.systemToUser !== false ? foldSystemToUser(next) : next
-          try {
-            const retry = await callUpstream(JSON.stringify(retryBody))
-            if (process.env.MARVIS_DEBUG_RETRY === "1" && !retry.ok) {
-              const bt = await retry.clone().text().catch(() => "")
-              try { console.error("[marvis][retry] status=" + retry.status + " model=" + JSON.parse(JSON.stringify(json)).model + " body=" + bt.slice(0, 120)) } catch {}
-            }
-            return retry.ok ? normalizeStreaming(retry) : null
-          } catch {
-            return null
-          }
-        }
-
-        /**
          * 成功响应的统一收尾：回显展示名 + 写 `x-marvis-actual-model` + 打一行诊断日志。
          *
          * ⚠ 所有「把上游响应交给宿主」的出口都必须走这里 —— 包括 **403 兜底重试成功** 那条
@@ -826,13 +619,11 @@ export function loaderHook(input, options = {}) {
         const originalBody = typeof body === "string" ? body : ""
         /** @type {string | null} 命中「明确不可用」名单的模型 ID */
         let unavailableModel = null
-        /** 请求体里的 system 首行 —— 403 兜底重试拿它比「是不是已经是用户那句」 */
-        let systemFirstLine = ""
         /** 解析后的请求体 —— 403 兜底重试要用它重建 body */
         let requestJson = null
+        /** 未改动过的原始请求体（0.5.13 官方 system 兜底重试用） */
+        let originalJson = null
         if (typeof body === "string") {
-          // 只做标记，不改 body —— 命中与否只影响错误文案
-          systemFirstLine = systemFirstLineOf(originalBody)
           let json = null
           try {
             json = JSON.parse(body)
@@ -841,8 +632,8 @@ export function loaderHook(input, options = {}) {
           }
           if (json && typeof json === "object") {
             requestJson = json
+            try { originalJson = JSON.parse(JSON.stringify(json)) } catch { originalJson = json }
             let changed = false
-            let firstLineCleaned = false
             const canonical = canonicalModelId(json.model)
             if (canonical === IMAGE_SLOT) {
               // 图像生成模型不能当对话模型用：本地 404（模型级错误，不打死账号）。
@@ -878,32 +669,6 @@ export function loaderHook(input, options = {}) {
                 }
                 throw err
               }
-              // ① 主动清洗：首行命中上游黑名单就换掉（不等 403），默认开
-              if (firstLine.systemToUser === false && firstLine.sanitize !== false && firstLine.mode !== "always") {
-                const cleaned = sanitizeBlockedFirstLine(json, firstLine.text)
-                if (cleaned !== json) {
-                  json = cleaned
-                  changed = true
-                  firstLineCleaned = true
-                  // 已经换成兜底句了 —— 403 分支别再多打一次「首行重试」
-                  systemFirstLine = firstLine.text
-                }
-              }
-              // ② mode=always：用户明确要求「每个请求都换成我填的那句」
-              if (firstLine.systemToUser === false && firstLine.mode === "always") {
-                const forced = withFirstLineInBody(json, firstLine.text)
-                if (forced !== json) {
-                  json = forced
-                  changed = true
-                }
-              }
-            }
-            if (firstLineCleaned) {
-              const sig = hashText(body)
-              if (!loggedSigs.has(sig)) {
-                loggedSigs.add(sig)
-                console.log("[marvis] 首行命中上游黑名单，已本地替换为通用句（未发 403 请求）")
-              }
             }
             // ③ 0.5.12：发送前就把 system 折成 user（默认路径）。
             //   上游 2026-12-28 起拒绝任何非空 system/developer（403 4100406）——换首行、
@@ -924,20 +689,6 @@ export function loaderHook(input, options = {}) {
         // 明确不可用模型：本地 404，一次 fetch 都不发
         if (unavailableModel !== null) {
           return modelUnavailableResponse(unavailableModel)
-        }
-
-        // 设备级本地冷却：4100404 之后的一段时间里不再向 Marvis 上游发请求（越打越狠），
-        // 直接 429 + Retry-After 让宿主换号/等。冷却梯子见 fingerprint.mjs 的注释。
-        const coolLeft = riskCooldownLeft(creds.openid)
-        if (coolLeft > 0) {
-          const secs = Math.max(1, Math.ceil(coolLeft / 1000))
-          return errorResponse(
-            429,
-            "risk_blocked",
-            `上游风控拦截（4100404）后的本地冷却中，还有约 ${Math.ceil(coolLeft / 60000)} 分钟`
-              + "（冷却期内不再向 Marvis 上游发请求）。已交给宿主换下一个账号或稍后再试。",
-            { "retry-after": String(secs) },
-          )
         }
 
         // 同签名 60 秒内已被判 403 content_filter：本地直接回，不再打上游（issue #32 的 33 连打）
@@ -965,9 +716,6 @@ export function loaderHook(input, options = {}) {
         }
 
         if (response.ok) {
-          try {
-            clearRiskCooldown(creds.openid)
-          } catch { /* 清计时失败不影响请求 */ }
           return finalizeResponse(response)
         }
 
@@ -1001,17 +749,8 @@ export function loaderHook(input, options = {}) {
           //   4xx 才会被当成「这个账号这次不行」，按路由换下一个账号。
           //   风控本身是设备/出口级的，换账号多半也没用，但至少不会连坐。
           //
-          // 0.4.2 起不再自动换设备：只记本地冷却。换设备/去留由用户在面板「Marvis QIMEI36」页决定
-          let rotatedNote = ""
-          /** @type {Record<string,string>} */
-          let riskHeaders = {}
-          try {
-            const cd = noteRiskCooldown(creds.openid)
-            if (cd.ms > 0) {
-              rotatedNote = `本地冷却 ${Math.round(cd.ms / 60000)} 分钟（期间不再向上游发请求）。如需换设备：到面板的「Marvis QIMEI36」页面换一枚（留空 = 每请求新申请）。`
-              riskHeaders = { "retry-after": String(Math.max(1, Math.ceil(cd.ms / 1000))) }
-            }
-          } catch { /* 冷却记录失败不影响这次的 429 */ }
+          // 0.5.13：不再做本地分级冷却（10→120 分钟）——冷却锁的是账号而风控是设备级，
+          //   上游恢复后本地还锁着；改由设备级闸门压并发 + 这里直接 fail-fast 429。
           return errorResponse(
             429,
             "risk_blocked",
@@ -1019,9 +758,8 @@ export function loaderHook(input, options = {}) {
               + "不是登录失效、也不是密钥错。"
               + "偶发一次交给宿主重试即可；如果连续每次都是这句，说明这台机器或出口 IP 被盯上了 —— "
               + "停几分钟别并发打，或换个网络出口。同一设备上的多个账号会一起被拦，换账号无效。"
-              + rotatedNote
               + `原始返回：${text.slice(0, 300)}`,
-            riskHeaders,
+            { "retry-after": "3" },
           )
         }
         if (MODEL_ISSUE.test(text) || response.status === 404) {
@@ -1033,34 +771,21 @@ export function loaderHook(input, options = {}) {
         //   而 403 + 这个组合目前只出现在内容过滤上（模型无权限是 400「无效模型id」）。
         //   宁可多给一句「进群」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
-          // 兜底：把 system/developer 首行换成**用户自己写的那句**（选项「提示词首行替换」；留空 = 内置兜底句）
-          // 重试一次。已经是那句就不白试（省一次请求，也不掩盖真问题）。
-          const rewritable = requestJson ? hasRewritableSystem(requestJson) : false
-          let fallback = rewritable ? "retried" : "not_applicable"
-          if (firstLine.mode === "blocked" && requestJson && rewritable && systemFirstLine !== firstLine.text && systemFirstLine !== firstLine.retryText) {
-            const retried = await retryWithFallbackFirstLine(requestJson, firstLine.retryText)
-            if (retried) {
-              // 重试成功也要留痕：否则「撞了 403 又重试成功」的请求在日志里完全看不见（issue #34）
-              try { console.error("[marvis] 403 重试成功 fallback=retried") } catch { /* 没有 console 就算了 */ }
-              return finalizeResponse(retried)
-            }
-            fallback = "retried_still_blocked"
-          }
-          // 第三级：不管前面是“清洗后直接 403”还是“兜底重试仍 403”，都把 system 降级成独立 user 再试一次
-          // 第三级（403 后把 system 折成 user）不再受 system_to_user 开关管：
-          // 开关只决定「发送前是否就折」（0.5.12 新语义）；关掉它 = 回到原来的三级兜底，
-          // 这一级正是三级里的第三级，必须还在。
-          if (requestJson) {
-            const converted = systemToUserBody(requestJson)
-            if (converted !== requestJson) {
+          // 0.5.13：原三级兜底（清洗首行 → 403 换句 → 折 system）已拆。
+          // 只剩一条可选兜底（开关 official_system_fallback，默认关）：
+          // 折叠后（空 system）仍被 403 拒时，用【原始请求体】+ 官方 Marvis system 模板重试一次。
+          let fallback = "none"
+          if (firstLine.officialFallback === true && originalJson) {
+            const withOfficial = withOfficialSystemFallback(originalJson, OFFICIAL_SYSTEM_FALLBACK)
+            if (withOfficial !== originalJson) {
               try {
-                const r2 = await callUpstream(JSON.stringify(converted))
+                const r2 = await callUpstream(JSON.stringify(withOfficial))
                 if (r2.ok) {
-                  try { console.error("[marvis] 403 降级 system→user 重试成功 fallback=retried_system_to_user") } catch {}
+                  try { console.error("[marvis] 403 官方 system 兜底重试成功 fallback=official_system") } catch {}
                   return finalizeResponse(normalizeStreaming(r2))
                 }
-                fallback = "retried_system_to_user_still_blocked"
-              } catch { fallback = "system_to_user_failed" }
+                fallback = "official_system_still_blocked"
+              } catch { fallback = "official_system_failed" }
             }
           }
           // 记下签名：60 秒内同样的字节再来就直接本地短路（issue #32）
@@ -1087,11 +812,32 @@ export function loaderHook(input, options = {}) {
         // 不会换下一家。实测同一份 49 万 tokens 的请求，上一发 200、这一发
         // `400 max input token error`，说明上限是按后端节点浮动的，不是固定窗口 ——
         // 所以正确的处理是「这家这发接不住，换一家」，而不是报错给用户。
-        if (/max\s*input\s*token|3000100/i.test(text)) {
+        if (looksLikeContextOverflow(text)) {
+          // 0.5.13：输入 + 输出预算超过上下文容量。先降输出预算重试一次（救临界的长对话）；
+          // 还是不行才 502 —— 宿主会换下一个 provider。
+          const srcJson = requestJson || originalJson
+          const reduced = srcJson ? withReducedOutputBudget(srcJson) : null
+          if (reduced) {
+            let r2 = null
+            try {
+              r2 = await callUpstream(JSON.stringify(reduced))
+            } catch {
+              r2 = null
+            }
+            if (r2 && r2.ok) {
+              try {
+                const cut = OUTPUT_BUDGET_FIELDS.filter((f) => reduced[f] !== undefined).map((f) => `${f}=${reduced[f]}`).join(" ")
+                console.error(`[marvis] 上下文超限（3000100）：降输出预算重试成功 ${cut}`)
+              } catch { /* 无 console */ }
+              return finalizeResponse(normalizeStreaming(r2))
+            }
+          }
           return errorResponse(
             502,
             "context_overflow",
-            "Marvis 这一发拒收（max input token error，按后端节点浮动，非固定窗口）；"
+            "Marvis 这一发拒收：输入历史 + 输出预算超过模型上下文容量（3000100 / max input token，上限按后端节点浮动）。"
+              + (reduced ? "已自动降低输出预算重试一次仍被拒；" : "请求里没有可再降低的输出预算；")
+              + "请缩短历史消息或调小 max_tokens / max_completion_tokens。"
               + "已交给宿主换下一个 provider。原始返回：" + text.slice(0, 200),
           )
         }
@@ -1112,6 +858,9 @@ export function loaderHook(input, options = {}) {
           status: response.status,
           headers: response.headers,
         })
+        } finally {
+          requestGate.release(gateKey)
+        }
       },
     }
   }

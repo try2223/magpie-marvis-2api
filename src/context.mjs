@@ -191,7 +191,6 @@ export const MODEL_ALIASES = Object.freeze(
  * 键名是我们自己定的（magpie 只要求值是一个对象），随时能改；改成中文以后
  * 不用猜 `text` 是什么意思。老版本存过的 `text` / `firstLine.text` 仍然读。
  */
-export const FIRST_LINE_OPTION_KEY = "提示词首行替换"
 
 export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
@@ -203,9 +202,24 @@ export const PLUGIN_OPTIONS = Object.freeze([
     },
     default: true,
     placement: "top",
-    confirm: "上游自 2026-12-28 起拒绝任何非空 system 消息（403 4100406）。开启后发送前先把整段 system 折成最前面一条 user 消息；关掉则走原来的三级兜底（清洗首行 → 403 换句 → 折 user）。",
+    confirm: "上游自 2026-12-28 起拒绝任何非空 system 消息（403 4100406）。开启后发送前先把整段 system 折成最前面一条 user 消息；关掉则不折、原样带着 system 发送。",
     confirms: {
-      zh: "发送前会把整段 system 折成最前面一条独立 user 消息（内容不改）。关掉则回到三级兜底（清洗首行 → 403 换句 → 折成 user）。",
+      zh: "发送前会把整段 system 折成最前面一条独立 user 消息（内容不改）。关掉则不折、原样带着 system 发送。",
+    },
+  }),
+
+  Object.freeze({
+    key: "official_system_fallback",
+    label: "Official system fallback on 403",
+    labels: {
+      zh: "空 system 被拒时改用官方模板",
+      "zh-TW": "空 system 被拒時改用官方模板",
+    },
+    default: true,
+    placement: "top",
+    confirm: "折叠后仍被上游 403 拒绝时，重试一次并把官方 Marvis system 模板（前 3529 字）放进 system。模板自带 Marvis 身份和拒绝话术，会覆盖调用方人格；只在折叠后仍被 403 时才触发。",
+    confirms: {
+      zh: "折叠后仍被 403 时，会重试一次并在 system 里放官方 Marvis 模板（3529 字）。模板自带 Marvis 身份与话术，会覆盖调用方人格。",
     },
   }),
 

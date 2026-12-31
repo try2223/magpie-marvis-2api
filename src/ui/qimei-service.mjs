@@ -171,22 +171,26 @@ function scanOfficialQimei() {
 //   端口：MARVIS_PANEL_URL（默认 http://127.0.0.1:3424，即 `magpie web --addr` 的地址）
 //   key ：环境变量 MAGPIE_WEB_KEY（magpie 启动时打印的链接里的 k=）；没有就报错提示
 const PANEL_AGENT = "plugin:marvis"
-let panelCookie = null
+let panelCookie = ""
 
 function panelBase() {
   return String(process.env.MARVIS_PANEL_URL || "http://127.0.0.1:3424").replace(/\/+$/, "")
 }
 
-async function panelLogin() {
-  if (panelCookie !== null) return panelCookie
+async function panelLogin(force = false) {
+  if (panelCookie && !force) return panelCookie
   const key = String(process.env.MAGPIE_WEB_KEY || "").trim()
-  if (!key) { panelCookie = ""; return "" }
+  if (!key) return ""
   try {
     const r = await fetch(panelBase() + "/?k=" + encodeURIComponent(key), { redirect: "manual", signal: AbortSignal.timeout(8000) })
     const raw = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : [])
-    panelCookie = raw.map((c) => c.split(";")[0]).filter(Boolean).join("; ")
-  } catch { panelCookie = "" }
-  return panelCookie
+    const cookie = raw.map((c) => c.split(";")[0]).filter(Boolean).join("; ")
+    // 只在真拿到 cookie 时才缓存：一次网络抖动不能变成「之后永远登不上」
+    if (cookie) panelCookie = cookie
+    return cookie
+  } catch {
+    return ""
+  }
 }
 
 async function panelApi(path, body) {
@@ -265,16 +269,6 @@ function usageTodayMap() {
 function statsToday(name) {
   const o = usageTodayMap().get(String(name))
   return o ? { ...o } : { calls: 0, ok: 0, risk: 0, other: 0, tokens: 0 }
-}
-
-/** 本地 4100404 冷却剩余毫秒（按 openid） */
-function readCooldowns() {
-  try {
-    const d = JSON.parse(readFileSync(join(configDir(), "marvis-risk-cooldown.json"), "utf8"))
-    return d && typeof d === "object" ? d : {}
-  } catch {
-    return {}
-  }
 }
 
 // 钱包缓存：页面实时刷新的数据来自本地 usage.jsonl；上游钱包只每 60 秒打一次做校正
@@ -464,7 +458,6 @@ async function accountsPayload() {
       }
     }
   }
-  const cooldowns = readCooldowns()
   const out = []
   for (const [key, v] of Object.entries(auth)) {
     if (!key.startsWith("marvis")) continue
@@ -478,8 +471,6 @@ async function accountsPayload() {
     }
     const name = String(v?.accountId ?? meta.nickname ?? key)
     const expires = Number(v?.expires) || 0
-    const cd = cooldowns[openid] || null
-    const cdLeft = cd && Number(cd.until) > Date.now() ? Number(cd.until) - Date.now() : 0
     out.push({
       key,
       name,
@@ -493,7 +484,6 @@ async function accountsPayload() {
       enabled: onByUser.get(name) === true,
       usage: await walletOfCached(acct),
       stats: statsToday(name),
-      cooldown: { leftMs: cdLeft, step: cd ? Number(cd.step) || 0 : 0, until: cd ? Number(cd.until) : 0 },
     })
   }
   // 按 magpie 供应商页里的账号顺序排（logins.json 的 order）；没有 order 的排最后
@@ -750,11 +740,12 @@ function applySessionDefaults() {
     try { execFileSync(exe, args, { timeout: 20000, stdio: "ignore", env: process.env }); return true } catch { return false }
   }
   const nap = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { /* 不支持就跳过 */ } }
-  /** 0.5.12：不管老配置里 system_to_user 存过什么，装了就强制写成 true（只做一次）。
-   *  之后用户若在面板手动关掉，标记里 systemToUserForced=true 就不会再覆盖。 */
+  /** 0.5.12 起：不管老配置里 system_to_user 存过什么，装上就强制写成 true。
+   *  0.5.13 再强制一次（旧标记不算，用 0.5.13 自己的标记）；之后用户手动关掉不再覆盖。 */
   const forceFoldOnce = () => {
     const readM = () => { try { return JSON.parse(readFileSync(marker, "utf8")) } catch { return {} } }
-    if (readM().systemToUserForced === true) return
+    const m0 = readM()
+    if (m0.systemToUserForced013 === true) return
     const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
     const ok = set(["plugin", "options", root, '{"system_to_user":true}'])
     if (!ok) {
@@ -762,8 +753,8 @@ function applySessionDefaults() {
       return
     }
     try {
-      writeFileSync(marker, JSON.stringify({ ...readM(), systemToUserForced: true, at: new Date().toISOString() }))
-      console.log("[marvis] 0.5.12：已强制开启「发送前把 system 折成 user」")
+      writeFileSync(marker, JSON.stringify({ ...readM(), systemToUserForced: true, systemToUserForced013: true, at: new Date().toISOString() }))
+      console.log("[marvis] 0.5.13：已强制开启「发送前把 system 折成 user」")
     } catch { /* 写标记失败：下次会再设一次，不致命 */ }
   }
   try {
