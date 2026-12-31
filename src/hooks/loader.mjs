@@ -11,6 +11,7 @@
 
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, SERVED_BY_SLOT, IMAGE_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
 import { llmHeaders } from "../marvis/protocol.mjs"
+import { packTools, unpackToolCallsInJson, createUnpackStream, repackHistory, PACK_THRESHOLD } from "../marvis/tool-pack.mjs"
 import { gate as requestGate } from "../marvis/request-gate.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
@@ -121,6 +122,8 @@ function firstLineOption(input) {
   return {
     systemToUser: switched("system_to_user", true),
     officialFallback: switched("official_system_fallback", true),
+    // 0.5.14：上游 tools ≥3 就 403（issue #45）→ 打包成 [1 原生 + 1 别名]（默认开）
+    toolsPack: switched("tools_pack", true),
   }
 }
 
@@ -137,19 +140,34 @@ export function withOfficialSystemFallback(json, official = OFFICIAL_SYSTEM_FALL
     return ""
   }
   const joinText = (t) => (t && t.trim() ? `${official}\n\n${t}` : official)
+  // issue #47：原实现只改第一条 system/developer，第二条 system 或顶层 system/instructions 会残留
+  // → 折完官方模板后仍然带着一条非官方 system，照样 403。现在把所有 system 类文本收拢成**一条**。
+  const parts = []
+  const rest = []
+  if (Array.isArray(json.messages)) {
+    for (const m of json.messages) {
+      if (m && typeof m === "object" && (m.role === "system" || m.role === "developer")) {
+        const t = textOf(m.content).trim()
+        if (t) parts.push(t)
+        continue
+      }
+      rest.push(m)
+    }
+  }
+  for (const v of [json.instructions, json.system]) {
+    const t = textOf(v).trim()
+    if (t) parts.push(t)
+  }
+  const changedLocal = parts.length > 0 || Array.isArray(json.messages)
+  if (!changedLocal) return json
   const out = { ...json }
   if (Array.isArray(json.messages)) {
-    const msgs = json.messages.map((m) => (m && typeof m === "object" ? { ...m } : m))
-    const i = msgs.findIndex((m) => m && typeof m === "object" && (m.role === "system" || m.role === "developer"))
-    if (i >= 0) msgs[i].content = joinText(textOf(msgs[i].content))
-    else msgs.unshift({ role: "system", content: official })
-    out.messages = msgs
-  } else if (json.system !== undefined) {
-    out.system = joinText(textOf(json.system))
-  } else if (json.instructions !== undefined) {
-    out.instructions = joinText(textOf(json.instructions))
-  } else {
-    return json
+    out.messages = [{ role: "system", content: joinText(parts.join("\n\n")) }, ...rest]
+    delete out.instructions
+    delete out.system
+  } else if (json.system !== undefined || json.instructions !== undefined) {
+    if (json.system !== undefined) out.system = joinText(textOf(json.system))
+    if (json.instructions !== undefined) out.instructions = joinText(textOf(json.instructions))
   }
   return out
 }
@@ -533,6 +551,14 @@ export function loaderHook(input, options = {}) {
             text.replace(familyRe, (whole, found) =>
               shouldEcho(found) ? `"model":${JSON.stringify(model)}` : whole,
             )
+          // issue #43：上游 SSE 的 `data: [DONE]` 后面没有换行（正常的 OpenAI 流是 `\n\n`），
+          // 原样透传后 okhttp-sse 等客户端收尾会报 `byteCount < 0: -1`。
+          // 在这个结尾处把它补成完整事件（"\n\n"）再放出去。
+          const ensureDoneTerminated = (text) => {
+            if (!/(?:^|\n)data:\s*\[DONE\][ \t]*\n?$/.test(text)) return text
+            if (text.endsWith("\n\n")) return text
+            return text.endsWith("\n") ? text + "\n" : text + "\n\n"
+          }
           let carry = ""
           const stream = new TransformStream({
             transform(chunk, ctrl) {
@@ -541,11 +567,11 @@ export function loaderHook(input, options = {}) {
               if (cut < 0) return
               const done = carry.slice(0, cut + 1)
               carry = carry.slice(cut + 1)
-              ctrl.enqueue(enc.encode(patch(done)))
+              ctrl.enqueue(enc.encode(ensureDoneTerminated(patch(done))))
             },
             flush(ctrl) {
               carry += dec.decode()
-              if (carry) ctrl.enqueue(enc.encode(patch(carry)))
+              if (carry) ctrl.enqueue(enc.encode(ensureDoneTerminated(patch(carry))))
             },
           })
           return new Response(res.body.pipeThrough(stream), {
@@ -562,7 +588,7 @@ export function loaderHook(input, options = {}) {
          * （issue #34：dsh 那批请求正好走的重试分支，之前直接 `return retried`，
          * 既不改写也不打日志，宿主拿上游原名一比就标 swapped）。
          */
-        const finalizeResponse = (res) => {
+        const finalizeResponse = async (res) => {
           if (!res || !res.ok) return res
           const wire = (requestJson && typeof requestJson.model === "string" && requestJson.model) || null
           const shown = wire ? (DISPLAY_BY_SLOT[wire] ?? canonicalModelId(wire)) : null
@@ -576,7 +602,25 @@ export function loaderHook(input, options = {}) {
               )
             } catch { /* 没有 console 就算了 */ }
           }
-          const out = echoRequestedModel(normalizeStreaming(res), shown || wire, wire || "")
+          let out = echoRequestedModel(normalizeStreaming(res), shown || wire, wire || "")
+          if (packedThisRequest) {
+            // issue #45 响应侧拆包：别名 tool_call（invoke_mcp_tool）→ 原工具名 + 原参数
+            try {
+              const ct = out.headers.get("content-type") ?? ""
+              if (/event-stream/i.test(ct) && out.body) {
+                out = new Response(out.body.pipeThrough(createUnpackStream()), {
+                  status: out.status, statusText: out.statusText, headers: out.headers,
+                })
+              } else {
+                const raw = await out.text()
+                let parsed = null
+                try { parsed = JSON.parse(raw) } catch { /* 不是 JSON 原样放回 */ }
+                out = parsed && unpackToolCallsInJson(parsed)
+                  ? new Response(JSON.stringify(parsed), { status: out.status, statusText: out.statusText, headers: out.headers })
+                  : new Response(raw, { status: out.status, statusText: out.statusText, headers: out.headers })
+              }
+            } catch { /* 拆包失败不影响主流程：按原样返回 */ }
+          }
           const sameFamily = Boolean(actualModel && wire) && sameModelFamily(actualModel, wire)
           const familyDisplay = sameFamily ? displayForFamily(actualModel) : null
           const shownActual = actualModel
@@ -621,6 +665,8 @@ export function loaderHook(input, options = {}) {
         let unavailableModel = null
         /** 解析后的请求体 —— 403 兜底重试要用它重建 body */
         let requestJson = null
+        /** 本次请求是否把 tools 打包成了 [1 原生 + 1 别名]（issue #45 的 tools ≥3 → 403） */
+        let packedThisRequest = false
         /** 未改动过的原始请求体（0.5.13 官方 system 兜底重试用） */
         let originalJson = null
         if (typeof body === "string") {
@@ -654,6 +700,18 @@ export function loaderHook(input, options = {}) {
               if (tools !== json.tools) {
                 json.tools = tools
                 changed = true
+              }
+              // 0.5.14 上游 2026-12-31 起 tools 数量 ≥3 就 403 4100406（issue #45）。
+              // 保留 1 个常用工具走原生，其余打包进 invoke_mcp_tool 别名（总数 = 2）；响应对侧拆包。
+              if (firstLine.toolsPack !== false && Array.isArray(json.tools) && json.tools.length >= PACK_THRESHOLD) {
+                const packed = packTools(json.tools)
+                if (packed.packed) {
+                  json.tools = packed.tools
+                  packedThisRequest = true
+                  changed = true
+                  // 历史里上一轮的 tool_calls / tool_use 名字也要跟着换成别名（否则对不上 tools 列表）
+                  if (repackHistory(json, packed.packedNames)) changed = true
+                }
               }
               try {
                 // 图片 URL / 裸 base64 / Anthropic image 显式归一为 data URI；

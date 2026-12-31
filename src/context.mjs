@@ -224,6 +224,21 @@ export const PLUGIN_OPTIONS = Object.freeze([
   }),
 
   Object.freeze({
+    key: "tools_pack",
+    label: "Pack tools when 3 or more are sent",
+    labels: {
+      zh: "工具 ≥3 个时打包发送",
+      "zh-TW": "工具 ≥3 個時打包傳送",
+    },
+    default: true,
+    placement: "top",
+    confirm: "上游 2026-12-31 起 tools 数量 ≥3 就回 403 4100406（issue #45）。开启后保留 1 个常用工具走原生，其余打包进一个 invoke_mcp_tool 别名；工具描述会从结构化 schema 变成文本，选工具/填参数准确率可能略降。",
+    confirms: {
+      zh: "工具 ≥3 个时：保留 1 个原生工具，其余打包进一个 invoke_mcp_tool 别名（描述里列出名字与参数 schema）。工具描述变成文本，准确率可能略降。",
+    },
+  }),
+
+  Object.freeze({
     key: "qimei_fresh",
     label: "New QIMEI36 per request (fallback · not advised)",
     labels: {

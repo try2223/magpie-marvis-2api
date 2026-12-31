@@ -1,3 +1,12 @@
+## 0.5.14 — 2026-12-31
+
+- 上游 2026-12-31 起 `tools` 数量 ≥3 → 403 4100406：新增开关 `tools_pack`（默认开）——
+  请求里 ≥3 个工具时保留 1 个常用工具原生，其余打包进一个 `invoke_mcp_tool` 别名；
+  响应侧（流式/非流式）把别名调用拆回原工具名 + 原参数；历史 `tool_calls` / `tool_use` / `tool_choice` 同步改写
+- 修复流式 SSE 结尾的 `data: [DONE]` 缺少终止空行（okhttp-sse 客户端收尾报 `byteCount < 0`）
+- 官方 system 兜底：把请求里的多条 system/developer（含顶层 `system` / `instructions`）收拢成一条
+- 测试 264 条（236 通过），`scripts/check.mjs` 42 项通过
+
 ## 0.5.13 — 2026-12-31
 
 - 拆掉旧的三级兜底（清洗首行 → 403 换句 → 折 system），面板与选项里的首行相关项一并移除
