@@ -50,6 +50,10 @@ export function packTools(tools) {
   if (!Array.isArray(tools) || tools.length < PACK_THRESHOLD) {
     return { tools, packed: false, nativeName: "", packedNames: [] }
   }
+  // 客户端本来就只发一个 invoke_mcp_tool（已是别名形状）→ 不重复包一层，原样放行
+  if (tools.length === 1 && fnOf(tools[0])?.name === PACKED_TOOL_NAME) {
+    return { tools, packed: false, nativeName: "", packedNames: [] }
+  }
   // 全量打包：所有工具（不再保留原生位）打进唯一一个 invoke_mcp_tool，响应侧由插件拆包还原。
   const sections = []
   const names = []
