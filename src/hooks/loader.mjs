@@ -12,6 +12,7 @@
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, SERVED_BY_SLOT, IMAGE_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
 import { llmHeaders } from "../marvis/protocol.mjs"
 import { packTools, unpackToolCallsInJson, createUnpackStream, repackHistory, PACK_THRESHOLD } from "../marvis/tool-pack.mjs"
+import { buildToolBridgeBody, wrapBridgedResponse } from "../marvis/tool-bridge.mjs"
 import { gate as requestGate } from "../marvis/request-gate.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
@@ -124,6 +125,8 @@ function firstLineOption(input) {
     officialFallback: switched("official_system_fallback", true),
     // 0.5.14：上游 tools ≥3 就 403（issue #45）→ 打包成 [1 原生 + 1 别名]（默认开）
     toolsPack: switched("tools_pack", true),
+    // 0.5.16：上游对部分账号「只要带 tools 就 403」→ 去掉 tools 改文本桥接（默认开）
+    toolsBridge: switched("tools_bridge", true),
   }
 }
 
@@ -667,6 +670,8 @@ export function loaderHook(input, options = {}) {
         let requestJson = null
         /** 本次请求是否把 tools 打包成了 [1 原生 + 1 别名]（issue #45 的 tools ≥3 → 403） */
         let packedThisRequest = false
+        /** 归一后的原始工具列表（打包前）—— 403 时文本桥接要用它写工具说明 */
+        let originalTools = null
         /** 未改动过的原始请求体（0.5.13 官方 system 兜底重试用） */
         let originalJson = null
         if (typeof body === "string") {
@@ -701,6 +706,7 @@ export function loaderHook(input, options = {}) {
                 json.tools = tools
                 changed = true
               }
+              if (Array.isArray(json.tools) && json.tools.length > 0) originalTools = json.tools.slice()
               // 0.5.14 上游 2026-12-31 起 tools 数量 ≥3 就 403 4100406（issue #45）；0.5.15 起对部分受限账号
               // 只要 tools 非空就 403（唯一放行 invoke_mcp_tool），改为全量打包进唯一 invoke_mcp_tool（总数 = 1）；响应对侧拆包。
               if (firstLine.toolsPack !== false && Array.isArray(json.tools) && json.tools.length >= PACK_THRESHOLD) {
@@ -830,10 +836,30 @@ export function loaderHook(input, options = {}) {
         //   宁可多给一句「进群」，也不要把人甩回宿主那句「API 密钥无效」。
         if (response.status === 403 && /非法请求|permission_error/i.test(text)) {
           // 0.5.13：原三级兜底（清洗首行 → 403 换句 → 折 system）已拆。
-          // 只剩一条可选兜底（开关 official_system_fallback，默认关）：
-          // 折叠后（空 system）仍被 403 拒时，用【原始请求体】+ 官方 Marvis system 模板重试一次。
+          // 0.5.16：上游对部分账号「只要带 tools 就 403」（连唯一 invoke_mcp_tool 也拒，issue #45）→
+          //   先把工具改写成文本桥接重试一次（去掉 tools，工具定义写进 user 消息，响应侧还原 tool_calls）。
+          // 没带工具或桥接没成功时，再走原来的官方 system 兜底（开关 official_system_fallback）。
           let fallback = "none"
-          if (firstLine.officialFallback === true && originalJson) {
+          if (firstLine.toolsBridge !== false && Array.isArray(originalTools) && originalTools.length > 0 && (requestJson || originalJson)) {
+            const bridged = buildToolBridgeBody(requestJson || originalJson, originalTools, OFFICIAL_SYSTEM_FALLBACK)
+            if (bridged) {
+              try {
+                const r2 = await callUpstream(JSON.stringify(bridged))
+                if (r2.ok) {
+                  try {
+                    const wants = Boolean(requestJson && requestJson.stream === true)
+                    const wrapped = await wrapBridgedResponse(r2, wants, String(bridged.model || ""))
+                    try { console.error("[marvis] 403 工具文本桥接重试成功 fallback=tool_bridge") } catch {}
+                    return finalizeResponse(wrapped)
+                  } catch { fallback = "tool_bridge_parse_failed" }
+                } else {
+                  fallback = "tool_bridge_still_blocked"
+                  try { await r2.body?.cancel?.() } catch {}
+                }
+              } catch { fallback = "tool_bridge_failed" }
+            }
+          }
+          if (fallback === "none" && firstLine.officialFallback === true && originalJson) {
             const withOfficial = withOfficialSystemFallback(originalJson, OFFICIAL_SYSTEM_FALLBACK)
             if (withOfficial !== originalJson) {
               try {

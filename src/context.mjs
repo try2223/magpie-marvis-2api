@@ -239,6 +239,21 @@ export const PLUGIN_OPTIONS = Object.freeze([
   }),
 
   Object.freeze({
+    key: "tools_bridge",
+    label: "Text tool bridge when tools are rejected",
+    labels: {
+      zh: "工具被拒时改用文本桥接",
+      "zh-TW": "工具被拒時改用文字橋接",
+    },
+    default: true,
+    placement: "top",
+    confirm: "上游 403 拒绝带 tools 的请求时，去掉 tools 重试一次：把工具定义和调用格式写进最后一条用户消息，再从回复文本里解析 <tool_call> 还原成原生工具调用。工具准确率会低于原生调用。",
+    confirms: {
+      zh: "上游 403 拒绝带 tools 的请求时，去掉 tools 重试一次：把工具定义和调用格式写进最后一条用户消息，再从回复文本里解析 <tool_call> 还原成原生工具调用。",
+    },
+  }),
+
+  Object.freeze({
     key: "qimei_fresh",
     label: "New QIMEI36 per request (fallback · not advised)",
     labels: {
