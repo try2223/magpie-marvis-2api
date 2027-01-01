@@ -114,28 +114,40 @@ test("buildToolBridgeBody：历史 tool_calls / role:tool / 打包别名 全部�
   assert.doesNotMatch(last.content, /【本地执行器协议】/, "协议不该再追加到最后一条 user")
 })
 
-test("parseBridgedToolCalls：多个块 / 代码围栏 / 非法块原样保留", () => {
-  const text = [
-    "我来看看。",
-    '<tool_call>{"name": "Read", "arguments": {"x": "a.txt"}}</tool_call>',
-    '<tool_call>{"name": "Bash", "arguments": {"x": "ls"}}</tool_call>',
-    '<tool_call>not-json</tool_call>',
-  ].join("\n")
-  const { calls, rest } = parseBridgedToolCalls(text)
-  assert.equal(calls.length, 2)
+test("严格解析：整条正文只有一个 exec 围栏 → 1 个调用", () => {
+  const tools = [tool("Read"), tool("Bash")]
+  const text = '```exec\n{"name":"Read","arguments":{"x":"a.txt"}}\n```'
+  const { calls, rest } = parseBridgedToolCalls(text, tools)
+  assert.equal(calls.length, 1)
   assert.deepEqual(calls[0], { name: "Read", arguments: { x: "a.txt" } })
-  assert.deepEqual(calls[1], { name: "Bash", arguments: { x: "ls" } })
-  assert.match(rest, /我来看看/)
-  assert.match(rest, /<tool_call>not-json<\/tool_call>/, "解析失败的块不要吃掉")
+  assert.equal(rest, "")
 })
 
-test("wrapBridgedResponse：正文里的 <tool_call> → 标准 tool_calls（非流式）", async () => {
-  const upstream = jsonOk('好的\n<tool_call>{"name":"Bash","arguments":{"x":"ls"}}</tool_call>')
-  const res = await wrapBridgedResponse(upstream, false, "m")
+test("严格解析：正文混着围栏（前面还有文字）→ 不产出调用", () => {
+  const tools = [tool("Read")]
+  const text = '我来看看。\n```exec\n{"name":"Read","arguments":{"x":"a.txt"}}\n```'
+  const { calls, rest } = parseBridgedToolCalls(text, tools)
+  assert.equal(calls.length, 0)
+  assert.match(rest, /我来看看/)
+})
+
+test("严格解析：两个 exec 围栏 → 两个调用", () => {
+  const tools = [tool("Read"), tool("Bash")]
+  const text = '```exec\n{"name":"Read","arguments":{"x":"a.txt"}}\n```\n```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```'
+  const { calls } = parseBridgedToolCalls(text, tools)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].name, "Read")
+  assert.equal(calls[1].name, "Bash")
+})
+
+test("wrapBridgedResponse：exec 围栏 → 标准 tool_calls（非流式）", async () => {
+  const tools = [tool("Bash")]
+  const upstream = jsonOk('```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```')
+  const res = await wrapBridgedResponse(upstream, false, "m", tools)
   const json = await res.json()
   const msg = json.choices[0].message
   assert.equal(json.choices[0].finish_reason, "tool_calls")
-  assert.equal(msg.content, "好的")
+  assert.equal(msg.content, null)
   assert.equal(msg.tool_calls.length, 1)
   assert.equal(msg.tool_calls[0].type, "function")
   assert.equal(msg.tool_calls[0].function.name, "Bash")
@@ -143,9 +155,19 @@ test("wrapBridgedResponse：正文里的 <tool_call> → 标准 tool_calls（非
   assert.match(msg.tool_calls[0].id, /^call_/)
 })
 
+test("wrapBridgedResponse：混合正文（含围栏）→ 不产出 tool_calls，正文保留", async () => {
+  const tools = [tool("Bash")]
+  const upstream = jsonOk('好的\n```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```')
+  const res = await wrapBridgedResponse(upstream, false, "m", tools)
+  const json = await res.json()
+  assert.equal(json.choices[0].finish_reason, "stop")
+  assert.equal(json.choices[0].message.tool_calls, undefined)
+  assert.match(json.choices[0].message.content, /好的/)
+})
+
 test("wrapBridgedResponse：客户端要流式时合成 SSE（含 tool_calls 与 [DONE]）", async () => {
-  const upstream = jsonOk('<tool_call>{"name":"Edit","arguments":{"x":"1"}}</tool_call>')
-  const res = await wrapBridgedResponse(upstream, true, "m")
+  const upstream = jsonOk('```exec\n{"name":"Edit","arguments":{"x":"1"}}\n```')
+  const res = await wrapBridgedResponse(upstream, true, "m", [tool("Edit")])
   assert.match(res.headers.get("content-type"), /event-stream/)
   const text = await res.text()
   assert.match(text, /data: \[DONE\]\n\n$/)
@@ -165,7 +187,7 @@ test("jsonToSseResponse：无工具调用时按普通文本流输出", async () 
 })
 
 test("loader：带工具的请求默认发送前就折成文本（tools 不出现），<tool_call> 还原成 tool_calls", async () => {
-  const s = stub(() => jsonOk('<tool_call>{"name":"Read","arguments":{"x":"a.txt"}}</tool_call>'))
+  const s = stub(() => jsonOk('```exec\n{"name":"Read","arguments":{"x":"a.txt"}}\n```'))
   try {
     const describe = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
     const res = await describe.fetch("https://example.invalid/v1/chat/completions", {
@@ -193,7 +215,7 @@ test("loader：带工具的请求默认发送前就折成文本（tools 不出�
 })
 
 test("loader：客户端要流式 + 带工具 → 发送前桥接，响应合成 SSE（tool_calls 分片）", async () => {
-  const s = stub(() => jsonOk('<tool_call>{"name":"Bash","arguments":{"x":"ls"}}</tool_call>'))
+  const s = stub(() => jsonOk('```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```'))
   try {
     const describe = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
     const res = await describe.fetch("https://example.invalid/v1/chat/completions", {
@@ -245,7 +267,7 @@ test("loader：不带工具的 403 仍走官方 system 兜底（行为不变）"
 
 test("三级兜底：发送前 keep 被拒 → 二级官方模板 → 三级折成 user", async () => {
   // 第 1 发 keep 桥接 403，第 2 发 official 403，第 3 发 user 200
-  const s = stub((n) => (n <= 2 ? blocked() : jsonOk('<tool_call>{"name":"Read","arguments":{"x":"a.txt"}}</tool_call>')))
+  const s = stub((n) => (n <= 2 ? blocked() : jsonOk('```exec\n{"name":"Read","arguments":{"x":"a.txt"}}\n```')))
   try {
     const describe = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
     const res = await describe.fetch("https://example.invalid/v1/chat/completions", {
@@ -284,63 +306,62 @@ test("tools_bridge 关掉后 403 不再桥接，直接报 content_filtered", asy
 })
 
 
-test("模型跑偏：<toolcall> 少下划线 + 夹 DSML 结束符也能解析", () => {
-  const text = '<toolcall>{"name":"shell_execute","arguments":{"command":"ls /tmp"}}</ | | DSML | | parameter>\n</ | | DSML | | invoke>'
-  const r = parseBridgedToolCalls(text)
-  assert.equal(r.calls.length, 1)
-  assert.equal(r.calls[0].name, "shell_execute")
-  assert.equal(r.calls[0].arguments.command, "ls /tmp")
-})
-
-test("模型跑偏：只有 JSON、没有标签也能识别成工具调用", () => {
-  const r = parseBridgedToolCalls('{"name":"Read","arguments":{"path":"/tmp/a"}}')
-  assert.equal(r.calls.length, 1)
-  assert.equal(r.calls[0].name, "Read")
-})
-
-
-test("模型把调用拍平（{tooltitle, command}）→ 按参数名反推工具名", () => {
-  const tools = [{ type: "function", function: { name: "shell_execute", description: "", parameters: { type: "object", properties: { command: {}, tool_title: {} } } } }]
-  const text = '进度 10%\n<toolcall>{"tooltitle":"查","command":"ls /tmp"}</toolcall>\n<｜｜DSML｜｜ invoke name="shellexecute">'
+test("fail-closed：<toolcall> 少下划线 / DSML 残留 → 不出调用", () => {
+  const tools = [tool("shell_execute")]
+  const text = '<toolcall>{"name":"shell_execute","arguments":{"x":"ls /tmp"}}</ | | DSML | | parameter>\n</ | | DSML | | invoke>'
   const r = parseBridgedToolCalls(text, tools)
-  assert.equal(r.calls.length, 1)
-  assert.equal(r.calls[0].name, "shell_execute")
-  assert.deepEqual(r.calls[0].arguments, { command: "ls /tmp" })
-  assert.equal(r.rest, "进度 10%")
+  assert.equal(r.calls.length, 0)
 })
 
+test("fail-closed：裸 JSON（无围栏）→ 不出调用", () => {
+  const tools = [tool("Read")]
+  const r = parseBridgedToolCalls('{"name":"Read","arguments":{"x":"/tmp/a"}}', tools)
+  assert.equal(r.calls.length, 0)
+})
 
-test("模型输出裸 parameter 块（无 invoke 外壳、闭合标签错）也能解析", () => {
-  const tools = [{ type: "function", function: { name: "shell_execute", description: "", parameters: { type: "object", properties: { command: {}, tool_title: {}, timeout: {} } } } }]
-  const text = '进度 20% — 已查到当前进程。\n<parameter name="tooltitle">检索</tooltitle><parameter name="command">ls /tmp</parameter><parameter name="timeout">300</parameter>'
+test("fail-closed：拍平 {tooltitle, command} 猜测 → 不出调用", () => {
+  const tools = [tool("shell_execute")]
+  const text = '进度 10%\n<toolcall>{"tooltitle":"查","command":"ls /tmp"}</toolcall>'
   const r = parseBridgedToolCalls(text, tools)
-  assert.equal(r.calls.length, 1)
-  assert.equal(r.calls[0].name, "shell_execute")
-  assert.equal(r.calls[0].arguments.command, "ls /tmp")
-  assert.equal(r.rest, "进度 20% — 已查到当前进程。")
+  assert.equal(r.calls.length, 0)
 })
 
-
-test("<call N: 标题> + 裸命令 → 还原成 shell_execute（标题当 tool_title）", () => {
-  const tools = [{ type: "function", function: { name: "shell_execute", description: "", parameters: { type: "object", properties: { command: {}, tool_title: {} } } } }]
-  const text = '<call 2: 查封禁关键词>\nssh root@x "journalctl | grep 封禁"\n<call 3: 查文件>\nls -la /opt'
+test("fail-closed：裸 parameter 块 → 不出调用", () => {
+  const tools = [tool("shell_execute")]
+  const text = '进度 20%\n<parameter name="tooltitle">检索</tooltitle><parameter name="command">ls /tmp</parameter>'
   const r = parseBridgedToolCalls(text, tools)
-  assert.equal(r.calls.length, 2)
-  assert.equal(r.calls[0].name, "shell_execute")
-  assert.equal(r.calls[0].arguments.tool_title, "查封禁关键词")
-  assert.match(r.calls[0].arguments.command, /journalctl/)
-  assert.match(r.calls[1].arguments.command, /ls -la/)
+  assert.equal(r.calls.length, 0)
 })
 
-test("参数为空的调用不发出去（避免客户端判 invalid tool call）", () => {
-  const tools = [{ type: "function", function: { name: "shell_execute", description: "", parameters: { type: "object", properties: { command: {} } } } }]
+test("fail-closed：<call N: 标题> 伪格式 → 不出调用", () => {
+  const tools = [tool("shell_execute")]
+  const text = '<call 2: 查封禁关键词>\nssh root@x "journalctl"'
+  const r = parseBridgedToolCalls(text, tools)
+  assert.equal(r.calls.length, 0)
+})
+
+test("fail-closed：缺必填参数 → 不出调用（参数 schema 校验）", () => {
+  const tools = [tool("shell_execute")]  // required: ["x"]
   const r = parseBridgedToolCalls('```exec\n{"name":"shell_execute","arguments":{}}\n```', tools)
   assert.equal(r.calls.length, 0)
 })
 
+test("fail-closed：未知工具名 → 不出调用", () => {
+  const tools = [tool("shell_execute")]
+  const r = parseBridgedToolCalls('```exec\n{"name":"other_tool","arguments":{"x":"1"}}\n```', tools)
+  assert.equal(r.calls.length, 0)
+})
 
-test("模型复述协议文本 → 正文清空，不泄露给用户", () => {
-  const tools = [{ type: "function", function: { name: "shell_execute", description: "", parameters: { type: "object", properties: { command: {} } } } }]
+test("fail-closed：两个参数结构相同的工具，缺名不出调用（不猜）", () => {
+  const tools = [tool("lookup_a"), tool("lookup_b")]
+  const r = parseBridgedToolCalls('```exec\n{"q":"x","limit":3}\n```', tools)
+  assert.equal(r.calls.length, 0)
+  const r2 = parseBridgedToolCalls('```exec\n{"q":"x","limit":3}\n```', [tool("lookup_b"), tool("lookup_a")])
+  assert.equal(r2.calls.length, 0)
+})
+
+test("协议复述 → 不出调用，正文替换为提示", () => {
+  const tools = [tool("shell_execute")]
   const echo = [
     "【本地执行器协议】",
     "本会话没有原生函数调用接口。需要执行动作时，在回复里插入一个代码块。",
@@ -353,31 +374,16 @@ test("模型复述协议文本 → 正文清空，不泄露给用户", () => {
   ].join("\n")
   const json = { choices: [{ message: { role: "assistant", content: echo }, finish_reason: "stop" }] }
   const n = applyBridgeCalls(json, tools)
-  assert.equal(n, 1, "调用仍要被识别")
-  assert.equal(json.choices[0].message.content, null, "复述的协议文本不能留在正文")
+  assert.equal(n, 0, "协议复述不产出调用")
+  assert.match(json.choices[0].message.content, /已丢弃/)
 })
 
-test("DSML invoke 名字不在工具表 → 保留原名，绝不按参数猜成别的工具", () => {
-  const tools = [
-    { type: "function", function: { name: "shell_execute", parameters: { type: "object", properties: { command: {}, tool_title: {} } } } },
-    { type: "function", function: { name: "browser_use", parameters: { type: "object", properties: { action: {}, tool_title: {} } } } },
-  ]
-  const leaked = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="minis_sessions_cli">\n<｜｜DSML｜｜ parameter name="action" string="true">messages</｜｜DSML｜｜ parameter>\n<｜｜DSML｜｜ parameter name="limit" string="false">14</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
-  const r = parseBridgedToolCalls(leaked, tools)
-  assert.equal(r.calls.length, 1)
-  assert.equal(r.calls[0].name, "minis_sessions_cli", "不许被猜成 browser_use")
-  assert.equal(r.calls[0].arguments.action, "messages")
-  assert.ok(!r.rest.includes("<"), `rest 不能残留标签碎片: ${JSON.stringify(r.rest)}`)
-})
-
-test("applyBridgeCalls：整段 DSML → tool_calls，content 为 null（不泄露）", () => {
-  const tools = [{ type: "function", function: { name: "shell_execute", parameters: { type: "object", properties: { command: {} } } } }]
-  const leaked = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="minis_sessions_cli">\n<｜｜DSML｜｜ parameter name="action" string="true">messages</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
+test("applyBridgeCalls：DSML / 未知工具 → 不出调用，正文保留", () => {
+  const tools = [tool("shell_execute")]
+  const leaked = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="minis_sessions_cli">\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
   const json = { choices: [{ message: { role: "assistant", content: leaked }, finish_reason: "stop" }] }
   const n = applyBridgeCalls(json, tools)
-  assert.equal(n, 1)
-  assert.equal(json.choices[0].message.content, null)
-  assert.equal(json.choices[0].finish_reason, "tool_calls")
+  assert.equal(n, 0)
 })
 
 test("loader：客户端流式 + 带工具 → 上游 stream:true，回 SSE → 增量改写 tool_calls", async () => {
@@ -385,7 +391,7 @@ test("loader：客户端流式 + 带工具 → 上游 stream:true，回 SSE → 
   const sseOk = () => new Response(new ReadableStream({
     start(c) {
       const frames = [
-        { id: "c1", created: 1, model: "deepseek-v4.1-flash-official", choices: [{ index: 0, delta: { content: "看看\n" }, finish_reason: null }] },
+        { id: "c1", created: 1, model: "deepseek-v4.1-flash-official", choices: [{ index: 0, delta: { reasoning_content: "想想" }, finish_reason: null }] },
         { choices: [{ index: 0, delta: { content: '```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```' }, finish_reason: null }] },
         { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
       ]
@@ -407,7 +413,7 @@ test("loader：客户端流式 + 带工具 → 上游 stream:true，回 SSE → 
     const body = JSON.parse(s.calls.map((c) => c.init.body).filter((b) => JSON.parse(b).max_tokens !== 1)[0])
     assert.equal(body.stream, true, "上游请求保留 stream:true（流式桥接）")
     const text = await res.text()
-    assert.match(text, /看看/)
+    assert.match(text, /"reasoning_content":"想想"/)
     assert.match(text, /"name":"Bash"/)
     assert.match(text, /"finish_reason":"tool_calls"/)
     assert.match(text, /data: \[DONE\]/)

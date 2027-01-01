@@ -109,6 +109,15 @@ function hashText(text) {
   return createHash("sha1").update(String(text || "")).digest("hex").slice(0, 16)
 }
 
+/** 把原请求里与工具调用约束相关的字段带进桥接校验（tool_choice / parallel_tool_calls） */
+function bridgeRequestOf(originalJson) {
+  if (!originalJson || typeof originalJson !== "object") return {}
+  const out = {}
+  if (originalJson.tool_choice !== undefined) out.tool_choice = originalJson.tool_choice
+  if (originalJson.parallel_tool_calls !== undefined) out.parallel_tool_calls = originalJson.parallel_tool_calls
+  return out
+}
+
 const CONTENT_FILTER_HINT =
   "上游内容过滤拦截（403 4100406）：不是密钥或登录问题。" +
   "插件发送前会把 tools 折成文本（协议写进 system 固定前缀），system 依次按" +
@@ -832,7 +841,7 @@ export function loaderHook(input, options = {}) {
         if (response.ok) {
           if (bridgedUpfront) {
             try {
-              const wrapped = await wrapBridgedResponse(response, clientWantsStream, String((requestJson && requestJson.model) || ""), originalTools || [])
+              const wrapped = await wrapBridgedResponse(response, clientWantsStream, String((requestJson && requestJson.model) || ""), originalTools || [], bridgeRequestOf(originalJson))
               tierPreference = { mode: bridgedFirstMode, at: Date.now() }
               try { console.error(`[marvis] 发送前工具文本桥接成功 fallback=tool_bridge_${bridgedFirstMode}`) } catch {}
               return finalizeResponse(wrapped)
@@ -924,7 +933,7 @@ export function loaderHook(input, options = {}) {
                 const r2 = await callUpstream(JSON.stringify(bridged))
                 if (r2.ok) {
                   try {
-                    const wrapped = await wrapBridgedResponse(r2, clientWantsStream, String(bridged.model || ""), originalTools || [])
+                    const wrapped = await wrapBridgedResponse(r2, clientWantsStream, String(bridged.model || ""), originalTools || [], bridgeRequestOf(originalJson))
                     tierPreference = { mode: tier.mode, at: Date.now() }
                     try { console.error(`[marvis] 403 工具文本桥接重试成功 fallback=${tier.name}`) } catch {}
                     return finalizeResponse(wrapped)

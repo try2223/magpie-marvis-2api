@@ -1,103 +1,87 @@
-// tests/bridge-stream.test.mjs —— 流式文本桥接（协议 + 兜底）
+// tests/bridge-stream.test.mjs —— 流式文本桥接（严格校验版，issue #56）
 import test from "node:test"
 import assert from "node:assert/strict"
 
 import { createBridgeStreamRewriter, wrapBridgedStreamResponse } from "../src/marvis/bridge-stream.mjs"
 
 const tools = [
-  { type: "function", function: { name: "Bash", parameters: { type: "object", properties: { command: {} } } } },
-  { type: "function", function: { name: "Read", parameters: { type: "object", properties: { path: {} } } } },
+  { type: "function", function: { name: "Bash", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } } },
+  { type: "function", function: { name: "Read", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
 ]
 
 const collect = (events) => {
   const texts = events.filter((e) => e.text).map((e) => e.text).join("")
   const calls = events.filter((e) => e.calls).flatMap((e) => e.calls)
-  return { texts, calls }
+  const echo = events.some((e) => e.echo)
+  return { texts, calls, echo }
 }
 
-test("半截围栏留缓冲：正文边发，不发 ``` 片段", () => {
+test("严格：完整 exec 围栏在 finish 时才交付调用", () => {
   const rw = createBridgeStreamRewriter({ tools })
-  const ev1 = rw.pushText("好的，我来列个目录\n```ex")
-  const c1 = collect(ev1)
-  assert.equal(c1.texts, "好的，我来列个目录\n", "围栏前的正文先发，``` 之后留着")
-  assert.equal(c1.calls.length, 0)
-  const ev2 = rw.pushText('ec\n{"name":"Bash","arguments":{"command":"ls"}}\n```\n搞定了')
-  const c2 = collect(ev2)
-  assert.equal(c2.calls.length, 1)
-  assert.equal(c2.calls[0].name, "Bash")
-  assert.deepEqual(c2.calls[0].arguments, { command: "ls" })
-  assert.equal(c2.texts.trim(), "搞定了")
+  const t = '```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```'
+  const mid = collect(rw.pushText(t))
+  assert.equal(mid.calls.length, 0, "流中不提前放调用")
+  const fin = collect(rw.finish())
+  assert.equal(fin.calls.length, 1)
+  assert.equal(fin.calls[0].name, "Bash")
+  assert.deepEqual(fin.calls[0].arguments, { command: "ls" })
 })
 
 test("任意切点结果不变：逐字符到达 == 一次到达", () => {
-  const text = '先说一句\n```exec\n{"name":"Bash","arguments":{"command":"ls -la"}}\n```\n再说一句'
+  const text = ' ```exec\n{"name":"Bash","arguments":{"command":"ls -la"}}\n```'
   const once = createBridgeStreamRewriter({ tools })
-  const whole = collect(once.pushText(text))
+  const whole = collect([...once.pushText(text), ...once.finish()])
 
   const rw = createBridgeStreamRewriter({ tools })
-  let texts = ""
-  let calls = []
-  for (const ch of text) {
-    const c = collect(rw.pushText(ch))
-    texts += c.texts
-    calls = calls.concat(c.calls)
-  }
-  const fin = collect(rw.finish())
-  assert.equal(texts + fin.texts, whole.texts)
-  assert.deepEqual(calls.concat(fin.calls), whole.calls)
-  assert.equal(calls.concat(fin.calls).length, 1)
+  let events = []
+  for (const ch of text) events = events.concat(rw.pushText(ch))
+  const c = collect(events.concat(rw.finish()))
+  assert.deepEqual(c.calls, whole.calls)
+  assert.equal(whole.calls.length, 1)
 })
 
-test("一次回答两个调用", () => {
+test("一次回答两个调用（两个完整围栏）", () => {
   const rw = createBridgeStreamRewriter({ tools })
   const t = '```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```\n```exec\n{"name":"Read","arguments":{"path":"a.txt"}}\n```'
   const all = collect([...rw.pushText(t), ...rw.finish()])
   assert.equal(all.calls.length, 2)
-  assert.equal(all.calls[0].name, "Bash")
   assert.equal(all.calls[1].name, "Read")
-  assert.equal(all.texts.trim(), "")
 })
 
-test("坏 JSON 的围栏当普通文本发出（不吞）", () => {
+test("坏 JSON 的围栏 → 当普通文本（不吞）", () => {
   const rw = createBridgeStreamRewriter({ tools })
-  const t = '看这个\n```exec\n{not json}\n```\n完'
+  const t = '```exec\n{not json}\n```'
   const all = collect([...rw.pushText(t), ...rw.finish()])
   assert.equal(all.calls.length, 0)
-  assert.match(all.texts, /看这个/)
   assert.match(all.texts, /not json/)
 })
 
-test("流结束时还留着半截围栏 → 当文本发出", () => {
+test("半截围栏（流里没闭合）→ 当文本，不产生调用", () => {
   const rw = createBridgeStreamRewriter({ tools })
-  const all = collect([...rw.pushText("正文\n```exec\n{\"name\":\"Bash\""), ...rw.finish()])
+  const all = collect([...rw.pushText('正文\n```exec\n{"name":"Bash"'), ...rw.finish()])
   assert.equal(all.calls.length, 0)
-  assert.match(all.texts, /正文/)
   assert.match(all.texts, /```exec/)
 })
 
-test("<tool_call> 标签也能流式翻", () => {
+test("<tool_call> 标签不再被当调用（fail-closed）", () => {
   const rw = createBridgeStreamRewriter({ tools })
-  const t = '前置\n<tool_call>{"name":"Bash","arguments":{"command":"pwd"}}</tool_call>'
+  const t = '<tool_call>{"name":"Bash","arguments":{"command":"pwd"}}</tool_call>'
   const all = collect([...rw.pushText(t), ...rw.finish()])
-  assert.equal(all.calls.length, 1)
-  assert.equal(all.calls[0].name, "Bash")
-  assert.equal(all.texts, "前置\n")
+  assert.equal(all.calls.length, 0)
+  assert.match(all.texts, /tool_call/)
 })
 
-test("协议复述（模型念提示词）→ 正文抑制", () => {
+test("协议复述 → echo 事件（调用方会丢弃正文）", () => {
   const rw = createBridgeStreamRewriter({ tools })
-  const a = collect(rw.pushText("【本地执行器协议】\n本会话没有原生函数调用接口。\n可用动作（名称"))
-  assert.equal(a.texts, "")
-  assert.equal(rw.suppressed, true)
-  const b = collect(rw.pushText("### shell_execute\nparameters: {}\n"))
-  assert.equal(b.texts, "")
+  const all = collect([...rw.pushText("【本地执行器协议】\n本会话没有原生函数调用接口。\n可用动作（名称"), ...rw.finish()])
+  assert.equal(all.calls.length, 0)
+  assert.equal(all.echo, true)
 })
 
-test("wrapBridgedStreamResponse：上游 SSE 边到边改写成 tool_calls 分片", async () => {
+test("wrapBridgedStreamResponse：reasoning 实时、调用在流尾统一交付", async () => {
   const chunks = [
     { id: "x", created: 1, model: "m", choices: [{ index: 0, delta: { reasoning_content: "想想" }, finish_reason: null }] },
-    { choices: [{ index: 0, delta: { content: "先看看" }, finish_reason: null }] },
-    { choices: [{ index: 0, delta: { content: '\n```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```' }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: { content: '```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```' }, finish_reason: null }] },
     { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
   ]
   const enc = new TextEncoder()
@@ -113,7 +97,6 @@ test("wrapBridgedStreamResponse：上游 SSE 边到边改写成 tool_calls 分�
   assert.match(res.headers.get("content-type"), /event-stream/)
   const text = await res.text()
   assert.match(text, /"reasoning_content":"想想"/)
-  assert.match(text, /"content":"先看看"/)
   assert.match(text, /"name":"Bash"/)
   assert.match(text, /"finish_reason":"tool_calls"/)
   assert.match(text, /data: \[DONE\]\n\n$/)

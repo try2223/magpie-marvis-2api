@@ -9,12 +9,8 @@
 
 import { randomUUID } from "node:crypto"
 import { unpackToolCall } from "./tool-pack.mjs"
+import { parseStrictBridge } from "./strict-bridge.mjs"
 import { wrapBridgedStreamResponse } from "./bridge-stream.mjs"
-
-// 兼容模型自己跑偏的写法：<toolcall> / <tool_call> / 带 DeepSeek 特殊符的 <｜tool_call｜>
-const TOOL_CALL_BLOCK = /<[｜|\s]*tool[_-]?call[｜|\s]*>\s*([\s\S]*?)\s*<[／/｜|\s]*tool[_-]?call[｜|\s]*>/gi
-// DeepSeek 原生 DSML 工具调用：<｜｜DSML｜｜invoke name="x"> … <｜｜DSML｜｜parameter name="p">v</…>
-const DSML_TOKEN = /<[｜|]*\s*DSML\s*[｜|]*[^>]*>/gi
 
 /** 统一取工具定义（兼容 { type, function } 与 Anthropic 扁平 { name, input_schema }） */
 function toolDef(tool) {
@@ -123,7 +119,7 @@ function flattenToolHistory(messages) {
 }
 
 /** 工具定义 + 调用格式说明（写进最后一条 user 消息） */
-export function toolBridgePrompt(tools) {
+export function toolBridgePrompt(tools, request = {}) {
   const defs = (Array.isArray(tools) ? tools : []).map(toolDef).filter(Boolean)
   if (!defs.length) return ""
   const lines = [
@@ -133,10 +129,15 @@ export function toolBridgePrompt(tools) {
     '{"name":"动作名","arguments":{参数}}',
     "```",
     "- 一个动作一个代码块，需要多个就写多个块；块内只能是合法 JSON（字符串里的双引号必须转义）。",
+    "- 调用工具时整条回复只能包含这些代码块，不要加任何其他文字（否则不会被执行）。",
+    "- 工具名必须与下面列出的完全一致（区分大小写），参数必须严格符合该工具的 JSON Schema。",
     "- 不需要执行动作时正常回答即可，不要写这些代码块。",
     "- 严格禁止输出任何 XML/HTML 标签或特殊符号（如 <tool_call>、<parameter>、DSML、<call 1>、function_call 等），只能用上面的代码块。",
     "可用动作（名称 / 说明 / 参数 JSON Schema）：",
   ]
+  const tc = request && request.tool_choice
+  if (tc === "none") lines.push("- 本轮禁止调用任何工具，只能正常回答。")
+  else if (request && request.parallel_tool_calls === false) lines.push("- 本轮最多只能有一个工具调用。")
   for (const d of defs) {
     let schema = "{}"
     try { schema = JSON.stringify(d.parameters ?? {}) } catch { schema = "{}" }
@@ -239,7 +240,7 @@ export function buildToolBridgeBody(json, tools, opts = {}) {
   const o = typeof opts === "string" ? { systemMode: "official", officialSystem: opts } : (opts || {})
   const mode = o.systemMode || "keep"
   const official = typeof o.officialSystem === "string" ? o.officialSystem : ""
-  const prompt = toolBridgePrompt(tools)
+  const prompt = toolBridgePrompt(tools, { tool_choice: json.tool_choice, parallel_tool_calls: json.parallel_tool_calls })
   const block = prompt ? BRIDGE_PROMPT_HEADER + prompt : ""
 
   // 协议写进 system 固定前缀（cache）：位置固定在请求开头，连续轮次逐字节一致；
@@ -282,257 +283,6 @@ function foldSystemIntoUser(messages, prefix) {
 }
 
 
-/** 把模型写的名字归一到请求里的真实工具名；对不上就按参数名反推 */
-function normalizeToolName(rawName, args, tools) {
-  const defs = (Array.isArray(tools) ? tools : []).map(toolDef).filter(Boolean)
-  if (!defs.length) return rawName || ""
-  const raw = String(rawName || "").trim()
-  if (raw) {
-    const hit = defs.find((d) => normKey(d.name) === normKey(raw))
-    if (hit) return hit.name
-    const loose = defs.find((d) => {
-      const a = normKey(d.name)
-      const b = normKey(raw)
-      return a && b && (a.includes(b) || b.includes(a))
-    })
-    if (loose) return loose.name
-    // 给了名字但对不上任何工具：单工具时就用它，多工具时保留原名（绝不按参数猜成别的工具）
-    return defs.length === 1 ? defs[0].name : raw
-  }
-  const byKeys = guessToolByKeys(args || {}, tools)
-  if (byKeys) return byKeys
-  if (defs.length === 1) return defs[0].name
-  return raw
-}
-
-/** 归一化键名（去下划线/大小写）：tooltitle ≈ tool_title，shellexecute ≈ shell_execute */
-const normKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "")
-
-/** 按参数名反推工具名（模型把调用拍平成 {tooltitle, command} 这类形状时用） */
-function guessToolByKeys(obj, tools) {
-  const defs = (Array.isArray(tools) ? tools : []).map(toolDef).filter(Boolean)
-  if (!defs.length) return null
-  const keys = Object.keys(obj || {}).filter((k) => normKey(k) !== "tooltitle").map(normKey)
-  let best = null
-  let bestScore = 0
-  for (const d of defs) {
-    const props = Object.keys((d.parameters && d.parameters.properties) || {}).map(normKey)
-    const score = keys.filter((k) => props.includes(k)).length
-    if (score > bestScore) { bestScore = score; best = d.name }
-  }
-  if (best) return best
-  if (defs.length === 1) return defs[0].name
-  const byName = defs.find((d) => {
-    const n = normKey(d.name)
-    return keys.some((k) => (k && n && (k.includes(n) || n.includes(k))))
-  })
-  return byName ? byName.name : null
-}
-
-function parseCallPayload(inner, tools = []) {
-  let s = String(inner).trim()
-  s = s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim()
-  let obj = null
-  try { obj = JSON.parse(s) } catch { return null }
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null
-  const fn = obj.function && typeof obj.function === "object" ? obj.function : obj
-  const name = fn.name ?? obj.tool_name ?? obj.tool ?? obj.name
-  if (typeof name !== "string" || !name.trim()) {
-    // 拍平形态：{tooltitle, command,} —— 从参数名反推是哪个工具
-    const guessed = guessToolByKeys(obj, tools)
-    if (!guessed) return null
-    const args = { ...obj }
-    delete args.tooltitle
-    delete args.tool_title
-    return { name: guessed, arguments: args }
-  }
-  let args = fn.arguments ?? fn.parameters ?? fn.input ?? obj.arguments ?? obj.input ?? {}
-  if (typeof args === "string") {
-    try { args = JSON.parse(args) } catch { args = {} }
-  }
-  if (!args || typeof args !== "object" || Array.isArray(args)) args = {}
-  return { name: normalizeToolName(name.trim(), args, tools), arguments: args }
-}
-
-/** 从模型正文里解析 <tool_call> 块；返回 { calls, rest }，rest 是去掉这些块后的正文 */
-
-/** 从文本里截出第一个完整的 JSON 对象（大括号配平，跳过字符串内的括号） */
-function extractFirstJsonObject(text) {
-  const src = String(text || "")
-  const start = src.indexOf("{")
-  if (start < 0) return null
-  let depth = 0
-  let inStr = false
-  let esc = false
-  for (let i = start; i < src.length; i += 1) {
-    const c = src[i]
-    if (inStr) {
-      if (esc) { esc = false; continue }
-      if (c === "\\") { esc = true; continue }
-      if (c === '"') inStr = false
-      continue
-    }
-    if (c === '"') { inStr = true; continue }
-    if (c === "{") depth += 1
-    else if (c === "}") {
-      depth -= 1
-      if (depth === 0) return src.slice(start, i + 1)
-    }
-  }
-  return null
-}
-
-
-/**
- * 解析 DeepSeek 原生 DSML 工具调用（模型不按我们约定输出时的兜底）。
- * 形如：invoke name="shell_execute" + parameter name="command"…>值</parameter>
- */
-function parseDsmlCalls(text, tools = []) {
-  const src = String(text || "")
-  const calls = []
-  const invokeRe = /<invoke\s+name\s*=\s*"([^"]+)"/gi
-  const starts = []
-  let m
-  while ((m = invokeRe.exec(src)) !== null) starts.push({ name: m[1], at: m.index })
-  for (let i = 0; i < starts.length; i += 1) {
-    const segEnd = i + 1 < starts.length ? starts[i + 1].at : src.length
-    const seg = src.slice(starts[i].at, segEnd)
-    // 按 parameter 起点切片：值 = 到下一个 parameter 之前（不依赖闭合标签，模型常写错）
-    const pRe = /<parameter\s+name\s*=\s*"([^"]+)"[^>]*>/gi
-    const marks = []
-    let pm
-    while ((pm = pRe.exec(seg)) !== null) marks.push({ key: pm[1].trim(), start: pm.index, end: pRe.lastIndex })
-    const args = {}
-    for (let k = 0; k < marks.length; k += 1) {
-      let val = seg.slice(marks[k].end, k + 1 < marks.length ? marks[k + 1].start : seg.length)
-      val = val.replace(/<\/?\s*parameter\s*>/gi, "").replace(/<\/?\s*invoke\s*>/gi, "").replace(/<\/?\s*calls?\s*>/gi, "").trim()
-      val = val.replace(/^<parameter[^>]*>/i, "").trim()
-      const inner = extractFirstJsonObject(val)
-      if (inner) {
-        try {
-          const obj = JSON.parse(inner)
-          if (obj && typeof obj === "object" && !Array.isArray(obj)) { Object.assign(args, obj); continue }
-        } catch { /* 不是 JSON 就当普通值 */ }
-      }
-      if (val) args[marks[k].key] = val
-    }
-    let name = starts[i].name.trim()
-    if (!name) continue
-    name = normalizeToolName(name, args, tools)
-    if (!Object.keys(args).length) continue
-    calls.push({ name, arguments: args })
-  }
-  return calls
-}
-
-
-/** 解析裸 <parameter name="X">值 块（模型连 invoke 外壳都省了、闭合标签还写错时用） */
-function parseFlattenedParams(text, tools = []) {
-  const src = String(text || "")
-  const re = /<parameter\s+name\s*=\s*"([^"]+)"[^>]*>/gi
-  const marks = []
-  let m
-  while ((m = re.exec(src)) !== null) marks.push({ key: m[1].trim(), start: m.index, end: re.lastIndex })
-  if (!marks.length) return { calls: [], rest: src }
-  const args = {}
-  for (let i = 0; i < marks.length; i += 1) {
-    const raw = src.slice(marks[i].end, i + 1 < marks.length ? marks[i + 1].start : src.length)
-    const value = raw.replace(/<\/?[^>]*>/g, "").trim()
-    const inner = extractFirstJsonObject(value)
-    if (inner) {
-      try {
-        const obj = JSON.parse(inner)
-        if (obj && typeof obj === "object" && !Array.isArray(obj)) { Object.assign(args, obj); continue }
-      } catch { /* 不是 JSON */ }
-    }
-    if (value) args[marks[i].key] = value
-  }
-  if (!Object.keys(args).length) return { calls: [], rest: src }
-  const name = guessToolByKeys(args, tools)
-  if (!name) return { calls: [], rest: src }
-  return { calls: [{ name, arguments: args }], rest: src.slice(0, marks[0].start).trim() }
-}
-
-
-/** 抢救式提取：模型写的 JSON 里常带未转义引号（如命令里的 echo "…"），标准 parse 必然失败 */
-function salvageFlatObject(text) {
-  const src = String(text || "")
-  const obj = {}
-  const re = /"([A-Za-z0-9_]+)"\s*:\s*"/g
-  const marks = []
-  let m
-  while ((m = re.exec(src)) !== null) marks.push({ key: m[1], start: re.lastIndex })
-  for (let i = 0; i < marks.length; i += 1) {
-    const nextStart = i + 1 < marks.length ? marks[i + 1].start : src.length
-    let seg = src.slice(marks[i].start, nextStart)
-    // 去掉指向下一个键的尾巴  ","key":
-    seg = seg.replace(/","[A-Za-z0-9_]+"\s*:\s*"?$/, "")
-    seg = seg.replace(/[\s"}\]]+$/, "").trim()
-    if (seg) obj[marks[i].key] = seg
-  }
-  return obj
-}
-
-/** 从一段文本里抢救出工具调用（名字可从 name 字段或参数名反推） */
-function salvageCall(text, tools = []) {
-  const src = String(text || "")
-  const nameM = /"name"\s*:\s*"([^"]+)"/i.exec(src)
-  let obj = null
-  const jsonText = extractFirstJsonObject(src)
-  if (jsonText) {
-    try {
-      const parsed = JSON.parse(jsonText)
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed
-    } catch { /* 下面抢救 */ }
-  }
-  if (!obj) obj = salvageFlatObject(src)
-  if (!obj || !Object.keys(obj).length) return null
-  const args = obj.arguments && typeof obj.arguments === "object" && !Array.isArray(obj.arguments) ? { ...obj.arguments } : { ...obj }
-  delete args.name
-  delete args.function
-  let name = normalizeToolName(nameM ? nameM[1].trim() : "", args, tools)
-  if (!name) return null
-  if (!Object.keys(args).length) return null
-  return { name, arguments: args }
-}
-
-
-/** <call 2: 标题> 后面跟裸命令的伪格式：标题当 tool_title，随后正文当 command */
-function parsePseudoCallBlocks(text, tools) {
-  const src = String(text || "")
-  const re = /<call\s*\d+\s*:\s*([^>]*)>/gi
-  const marks = []
-  let m
-  while ((m = re.exec(src)) !== null) marks.push({ title: m[1].trim(), start: m.index, end: re.lastIndex })
-  if (!marks.length) return { calls: [], rest: src }
-  const defs = (Array.isArray(tools) ? tools : []).map(toolDef).filter(Boolean)
-  const cmdTool = defs.find((d) => Object.keys((d.parameters && d.parameters.properties) || {}).some((k) => normKey(k) === "command"))
-  if (!cmdTool) return { calls: [], rest: src }
-  const calls = []
-  for (let i = 0; i < marks.length; i += 1) {
-    const body = src.slice(marks[i].end, i + 1 < marks.length ? marks[i + 1].start : src.length).trim()
-    if (!body) continue
-    calls.push({ name: cmdTool.name, arguments: { tool_title: marks[i].title, command: body } })
-  }
-  if (!calls.length) return { calls: [], rest: src }
-  return { calls, rest: src.slice(0, marks[0].start).trim() }
-}
-
-
-/**
- * 归一化 DeepSeek 的 DSML 标记。
- * 实际形态是「｜｜DSML｜｜invoke」这种：竖线包着 DSML，代替了 '<' 和标签名开头。
- * 归一成普通尖括号标签后，后续解析器（含裸 parameter）就能正常处理。
- */
-function normalizeDsml(text) {
-  return String(text || "")
-    .replace(/<\/[｜|]*\s*DSML\s*[｜|]*\s*/gi, "</")
-    .replace(/<[｜|]*\s*DSML\s*[｜|]*\s*/gi, "<")
-    .replace(/[｜|]+\s*DSML\s*[｜|]+\s*/gi, "<")
-    .replace(/[｜|]{1,}\s*(?:tool[_-]?call|invoke|parameter|calls?)\s*[｜|]{1,}/gi, (m) => "<" + m.replace(/[｜|]/g, ""))
-}
-
-
 /**
  * 模型有时会把提示词里的协议/工具定义复述出来（尤其它自己调用失败之后）。
  * 这类复述绝不能当正文显示给用户 —— 检出就直接丢掉。
@@ -556,108 +306,14 @@ export function looksLikeProtocolEcho(text) {
   return heads >= 3
 }
 
-function parseBridgedToolCallsRaw(text, tools = []) {
-  const src = typeof text === "string" ? text : ""
-  if (!src) return { calls: [], rest: src }
-
-  // 归一化 DSML 标记（｜｜DSML｜｜ 其实是 '<' 的占位），再统一交给下面的解析器
-  const stripped = normalizeDsml(src)
-
-  // ① 原生 DSML：invoke name="X" + parameter name="P">值</parameter>
-  const dsml = parseDsmlCalls(stripped, tools)
-  if (dsml.length) {
-    const visible = stripped
-      .replace(/<\/?(?:calls?|invoke)\b[\s\S]*$/i, "")
-      .replace(/invoke\s+name\s*=\s*"[^"]+"[\s\S]*$/i, "")
-      .replace(/<parameter[\s\S]*$/i, "")
-      .trim()
-    return { calls: dsml, rest: visible }
-  }
-
-  // ② 裸 parameter 块（连 invoke 外壳都没有）
-  if (/<parameter\s+name\s*=\s*"/i.test(stripped)) {
-    const flat = parseFlattenedParams(stripped, tools)
-    if (flat.calls.length) return { calls: flat.calls, rest: flat.rest }
-  }
-
-  // ③ 代码围栏（新协议）：```exec / ```json / ```tool 里的 JSON
-  const fenceRe = /```[ \t]*(exec|tool|tool_call|action|json)?[ \t]*\n([\s\S]*?)```/gi
-  const fenceCalls = []
-  let fenceRest = stripped
-  let fm
-  while ((fm = fenceRe.exec(stripped)) !== null) {
-    const payloadText = fm[2].trim()
-    if (!/^[\{\[]/.test(payloadText)) continue
-    const call = parseCallPayload(payloadText, tools) || salvageCall(payloadText, tools)
-    if (call && Object.keys(call.arguments || {}).length) {
-      fenceCalls.push(call)
-      fenceRest = fenceRest.replace(fm[0], "")
-    }
-  }
-  if (fenceCalls.length) {
-    return { calls: fenceCalls, rest: fenceRest.replace(/\n{3,}/g, "\n\n").trim() }
-  }
-
-  // ③ 约定格式 <tool_call>…</tool_call>（含 <toolcall>）
-  const calls = []
-  let rest = stripped.replace(TOOL_CALL_BLOCK, (whole, inner) => {
-    const call = parseCallPayload(inner, tools)
-    if (!call) return whole
-    calls.push(call)
-    return ""
-  })
-  if (calls.length) {
-    const cleanedRest = rest
-      .split("\n")
-      .filter((line) => !/^\s*[\{\}\[\],]/.test(line))
-      .join("\n")
-    return { calls, rest: cleanedRest.replace(/\n{3,}/g, "\n\n").trim() }
-  }
-
-  // ④ 有 <tool_?call> 开头但没闭合
-  const openMatch = /<[｜|\s]*tool[_-]?call[｜|\s]*>/i.exec(stripped)
-  if (openMatch) {
-    const after = stripped.slice(openMatch.index)
-    const jsonText = extractFirstJsonObject(after)
-    const call = jsonText ? parseCallPayload(jsonText, tools) : null
-    if (call) return { calls: [call], rest: stripped.slice(0, openMatch.index).trim() }
-  }
-
-  // ⑤ 抢救：JSON 里有未转义引号（命令里的 echo "…"），标准 parse 必失败
-  if (openMatch || /"arguments"\s*:/.test(stripped)) {
-    const seg = openMatch ? stripped.slice(openMatch.index) : stripped
-    const call = salvageCall(seg, tools)
-    if (call) return { calls: [call], rest: openMatch ? stripped.slice(0, openMatch.index).trim() : "" }
-  }
-
-  // ⑦ <call 2: 标题> + 裸命令（模型自创格式）
-  if (/<call\s*\d+\s*:/i.test(stripped)) {
-    const pseudo = parsePseudoCallBlocks(stripped, tools)
-    if (pseudo.calls.length) return { calls: pseudo.calls, rest: pseudo.rest }
-  }
-
-  // ⑥ 整段就是裸 JSON
-  const direct = parseCallPayload(stripped.trim(), tools)
-  if (direct && Object.keys(direct.arguments || {}).length) return { calls: [direct], rest: "" }
-
-  return { calls: [], rest: src }
-}
-
-
-/** 清掉解析后残留的 DSML 标签碎片（<invoke>/<parameter>/<calls> 等），只留可见正文 */
-const DSML_RESIDUE = /<\/?(?:invoke|calls?|parameter)\b[^>]*>/gi
-function cleanRest(text) {
-  let t = String(text || "")
-  t = t.replace(DSML_RESIDUE, "")
-  t = t.split("\n").filter((line) => !/^\s*[\{\}\[\],]+\s*$/.test(line)).join("\n")
-  return t.replace(/\n{3,}/g, "\n\n").trim()
-}
-
-export function parseBridgedToolCalls(text, tools = []) {
-  const r = parseBridgedToolCallsRaw(text, tools)
-  if (!r || !Array.isArray(r.calls)) return r
-  if (!r.calls.length) return r
-  return { calls: r.calls, rest: cleanRest(r.rest) }
+/**
+ * 严格解析（fail-closed，issue #56）：只有整条正文都是一个或多个完整 exec 代码块、
+ * 工具名精确命中本轮工具表、参数通过 JSON Schema 基础校验时才产出调用；
+ * 其余情况（协议复述 / 裸 JSON / 混合正文 / 未闭合 / 未知工具 / 歧义）一律当普通文本。
+ */
+export function parseBridgedToolCalls(text, tools = [], request = {}) {
+  const r = parseStrictBridge(text, tools, request)
+  return { calls: r.calls, rest: r.rest, echo: r.echo, rejected: r.rejected }
 }
 
 function newCallId() {
@@ -667,18 +323,20 @@ function newCallId() {
 /** 把 choices[].message.content 里的 <tool_call> 块变成标准 tool_calls（就地改） */
 
 
-export function applyBridgeCalls(json, tools = []) {
+export function applyBridgeCalls(json, tools = [], request = {}) {
   if (!json || typeof json !== "object" || !Array.isArray(json.choices)) return 0
   let count = 0
   for (const choice of json.choices) {
     const msg = choice && choice.message
     if (!msg || typeof msg !== "object" || typeof msg.content !== "string") continue
-    const { calls, rest } = parseBridgedToolCalls(msg.content, tools)
+    const { calls, rest, echo, rejected } = parseBridgedToolCalls(msg.content, tools, request)
     if (!calls.length) {
-      if (looksLikeProtocolEcho(msg.content)) {
+      if (echo || looksLikeProtocolEcho(msg.content)) {
         msg.content = "（上一步的调用格式有误，已丢弃模型复述的协议文本；请重试）"
-        count += 0
       }
+      try {
+        console.error(`[marvis] 桥接解析: calls=0${rejected ? ` rejected=${rejected}` : ""}`)
+      } catch { /* 无 console */ }
       continue
     }
     msg.tool_calls = calls.map((c) => ({
@@ -686,10 +344,12 @@ export function applyBridgeCalls(json, tools = []) {
       type: "function",
       function: { name: c.name, arguments: JSON.stringify(c.arguments ?? {}) },
     }))
-    // 正文里如果混着「协议复述」，一律丢掉：它只可能是模型自己念提示词，不该给用户看
-    msg.content = rest && !looksLikeProtocolEcho(rest) ? rest : null
+    msg.content = rest || null
     choice.finish_reason = "tool_calls"
     count += calls.length
+    try {
+      console.error(`[marvis] 桥接解析: calls=${calls.length}`)
+    } catch { /* 无 console */ }
   }
   return count
 }
@@ -737,16 +397,16 @@ export function jsonToSseResponse(json, fallbackModel) {
  * 处理文本桥接请求的上游响应：解析 <tool_call> 块并还原成 tool_calls。
  * 客户端要流式就合成 SSE，否则回 JSON。上游不是 JSON 就原样返回。
  */
-export async function wrapBridgedResponse(upstreamRes, wantsStream, fallbackModel, tools = []) {
-  // 上游回 SSE（流式桥接）：走增量改写器，边收边翻 tool_calls（bridge-stream.mjs）
+export async function wrapBridgedResponse(upstreamRes, wantsStream, fallbackModel, tools = [], request = {}) {
+  // 上游回 SSE（流式桥接）：走增量改写器（bridge-stream.mjs）
   const ct = upstreamRes.headers.get("content-type") || ""
   if (/text\/event-stream/i.test(ct)) {
-    return wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools)
+    return wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools, request)
   }
   let json = null
   try { json = await upstreamRes.clone().json() } catch { return upstreamRes }
   if (!json || typeof json !== "object" || Array.isArray(json)) return upstreamRes
-  applyBridgeCalls(json, tools)
+  applyBridgeCalls(json, tools, request)
   if (!wantsStream) {
     return new Response(JSON.stringify(json), {
       status: 200,
