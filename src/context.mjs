@@ -194,62 +194,62 @@ export const MODEL_ALIASES = Object.freeze(
 
 export const PLUGIN_OPTIONS = Object.freeze([
   Object.freeze({
-    key: "system_to_user",
-    label: "Fold system into a user message before sending",
+    key: "keep_system",
+    label: "① Keep the caller's system (when upstream allows)",
     labels: {
-      zh: "发送前把 system 折成 user 消息",
-      "zh-TW": "傳送前把 system 折成 user 訊息",
+      zh: "① 保留原 system（上游放开时自动用）",
+      "zh-TW": "① 保留原 system（上游放開時自動用）",
     },
     default: true,
     placement: "top",
-    confirm: "上游自 2026-12-28 起拒绝任何非空 system 消息（403 4100406）。开启后发送前先把整段 system 折成最前面一条 user 消息；关掉则不折、原样带着 system 发送。",
+    confirm: "开启后探针会先试「原 system 原样 + 工具折文本」，过了就用它（不改 system，权重最高）。当前上游要求 system 以官方模板开头，所以通常会被拒、自动落到官方模板前缀那一级。关掉则跳过这一级。",
     confirms: {
-      zh: "发送前会把整段 system 折成最前面一条独立 user 消息（内容不改）。关掉则不折、原样带着 system 发送。",
+      zh: "开启后先试「原 system 原样 + 工具折文本」；上游放开 system 时会自动用这一级，否则落到官方模板前缀。",
     },
   }),
 
   Object.freeze({
     key: "official_system_fallback",
-    label: "Official system fallback on 403",
+    label: "② Official system template prefix (required now)",
     labels: {
-      zh: "空 system 被拒时改用官方模板",
-      "zh-TW": "空 system 被拒時改用官方模板",
+      zh: "② 官方 system 模板前缀（当前上游必需）",
+      "zh-TW": "② 官方 system 模板前綴（目前上游必需）",
     },
     default: true,
     placement: "top",
-    confirm: "折叠后仍被上游 403 拒绝时，重试一次并把官方 Marvis system 模板（前 3529 字）放进 system。模板自带 Marvis 身份和拒绝话术，会覆盖调用方人格；只在折叠后仍被 403 时才触发。",
+    confirm: "system 以官方 Marvis 模板（前 3535 字）开头，后面接调用方原 system 原文。当前上游只接受以它开头的 system；关掉则不会用这一级（多半直接 403）。",
     confirms: {
-      zh: "折叠后仍被 403 时，会重试一次并在 system 里放官方 Marvis 模板（3529 字）。模板自带 Marvis 身份与话术，会覆盖调用方人格。",
+      zh: "开启后 system 以官方 Marvis 模板（3535 字）开头 + 调用方原文。当前上游只认这种开头。",
     },
   }),
 
   Object.freeze({
-    key: "tools_pack",
-    label: "Pack and send the tool bundle",
+    key: "system_to_user",
+    label: "③ Fold system into a user message (last tier)",
     labels: {
-      zh: "打包发送工具包",
-      "zh-TW": "打包傳送工具包",
+      zh: "③ 前级被拒时折成 user 消息（最后一级）",
+      "zh-TW": "③ 前級被拒時折成 user 訊息（最後一級）",
     },
     default: true,
     placement: "top",
-    confirm: "上游 2026-12-31 起 tools 数量 ≥3 就回 403 4100406（issue #45）；2027-01-01 起部分受限账号只要 tools 非空就 403，只放行唯一一个 invoke_mcp_tool。开启后把全部工具（含原原生位）打包进唯一的 invoke_mcp_tool，tools 总数恒为 1；工具描述会从结构化 schema 变成文本，选工具/填参数准确率可能略降。",
+    confirm: "最后一级兜底：前面所有级别都被 403 拒绝时，才把整段 system 折成最前面一条 user 消息再试一次（协议也一起写进这条 user 的开头）。默认开启，上游若重新收紧 system 无需手动干预。",
     confirms: {
-      zh: "开启后全部工具打包进唯一的 invoke_mcp_tool（tools 总数 = 1），响应侧拆回原工具名与参数。工具描述变成文本，准确率可能略降。",
+      zh: "默认开启：只有前级全被 403 拒绝后，才把 system 折成独立 user 消息重试一次。关掉则不做最后这一级兜底。",
     },
   }),
 
   Object.freeze({
     key: "tools_bridge",
-    label: "Text tool bridge when tools are rejected",
+    label: "Send tools as text (default on)",
     labels: {
-      zh: "工具被拒时改用文本桥接",
-      "zh-TW": "工具被拒時改用文字橋接",
+      zh: "工具折成文本发送（默认开）",
+      "zh-TW": "工具折成文字傳送（預設開）",
     },
     default: true,
     placement: "top",
-    confirm: "上游 403 拒绝带 tools 的请求时，去掉 tools 重试一次：把工具定义和调用格式写进最后一条用户消息，再从回复文本里解析 <tool_call> 还原成原生工具调用。工具准确率会低于原生调用。",
+    confirm: "默认开启：发送前就把 tools 折成文本——工具定义与调用协议写进 system 固定前缀（不占最后一条 user，前缀缓存不受影响），回复里的 ```exec 代码块再还原成原生工具调用。关掉则工具原样随请求发出（上游会直接 403）。",
     confirms: {
-      zh: "上游 403 拒绝带 tools 的请求时，去掉 tools 重试一次：把工具定义和调用格式写进最后一条用户消息，再从回复文本里解析 <tool_call> 还原成原生工具调用。",
+      zh: "默认开启：发送前把 tools 折成文本，工具定义与协议写进 system 固定前缀，回复里的代码块还原成原生调用。关掉则工具原样发出（会被 403）。",
     },
   }),
 

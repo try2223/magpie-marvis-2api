@@ -18,6 +18,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { execFileSync } from "node:child_process"
 import { fixedQimei36, readSavedQimei36, writeSavedQimei36, readAccountQimei36, writeAccountQimei36, configDir, freshDevicePair } from "../marvis/fingerprint.mjs"
 import { BASE, DISPLAY_BY_SLOT, expectedServedModel, sameModelFamily, canonicalModelId } from "../context.mjs"
+import { OFFICIAL_SYSTEM_FALLBACK } from "../marvis/official-system.mjs"
 import { businessHeaders, llmHeaders } from "../marvis/protocol.mjs"
 import { mintUskey } from "../marvis/local-uskey.mjs"
 import { nextResetAt } from "../hooks/usage.mjs"
@@ -330,7 +331,7 @@ async function probeOneSlot(acct, slot) {
   const r = await fetch(`${BASE}/v1/chat/completions`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ model, messages: [{ role: "user", content: "只回复:ok" }], max_tokens: 8, stream: false }),
+    body: JSON.stringify({ model, messages: [{ role: "system", content: OFFICIAL_SYSTEM_FALLBACK }, { role: "user", content: "只回复:ok" }], max_tokens: 8, stream: false }),
     signal: AbortSignal.timeout(45_000),
   })
   const text = await r.text()
@@ -536,6 +537,23 @@ function readBody(req, limit = 4096) {
   })
 }
 
+/** 读 tools_bridge 开关当前值（60 秒缓存；读不到按默认开） */
+let toolsBridgeCache = { at: 0, on: true }
+function readToolsBridgeOption() {
+  const now = Date.now()
+  if (now - toolsBridgeCache.at < 60000) return toolsBridgeCache.on
+  const exe = process.env.MAGPIE_EXE
+  if (!exe) return toolsBridgeCache.on
+  for (const target of pluginOptionTargets()) {
+    try {
+      const out = execFileSync(exe, ["plugin", "options", target], { timeout: 15000, encoding: "utf8", env: process.env })
+      const line = String(out).split("\n").find((l) => l.trim().startsWith("tools_bridge"))
+      if (line) { toolsBridgeCache = { at: now, on: /\bon\b/.test(line) }; break }
+    } catch { /* 这个名字不对就试下一个 */ }
+  }
+  return toolsBridgeCache.on
+}
+
 async function handle(req, res) {
   const url = String(req.url || "/")
   const path = url.split("?")[0]
@@ -550,6 +568,16 @@ async function handle(req, res) {
     const html = pageHtml()
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...CORS })
     res.end(html)
+    return
+  }
+
+  if (req.method === "GET" && path === "/api/tier") {
+    let st = null
+    try {
+      const mod = await import("../hooks/loader.mjs")
+      st = typeof mod.getTierStatus === "function" ? mod.getTierStatus() : null
+    } catch { st = null }
+    sendJson(res, 200, { ok: true, tier: st, toolsBridge: readToolsBridgeOption() })
     return
   }
 
@@ -714,6 +742,22 @@ let sessionDefaultsApplied = false
  * @param {object|null} provider providers.json 里的 marvis 项
  * @returns {{act: "skip"|"migrate"|"stamp"}}
  */
+
+/**
+ * `magpie plugin options <name>` 的 name 要跟 plugins.json 里的 spec 对得上：
+ * 路径安装时是路径，npm 安装（docker / 面板安装）时是包名（issue #53）。
+ * 两样都试，哪个能命中用哪个。
+ */
+function pluginOptionTargets() {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
+  const names = [root]
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+    if (pkg && typeof pkg.name === "string" && pkg.name && !names.includes(pkg.name)) names.push(pkg.name)
+  } catch { /* 读不到 package.json 就只用路径 */ }
+  return names
+}
+
 export function planUpgradeRouting(marker, provider) {
   if (!provider) return { act: "skip" }
   if (marker && marker.migratedToOrder === true) return { act: "skip" }
@@ -745,16 +789,19 @@ function applySessionDefaults() {
   const forceFoldOnce = () => {
     const readM = () => { try { return JSON.parse(readFileSync(marker, "utf8")) } catch { return {} } }
     const m0 = readM()
-    if (m0.systemToUserForced013 === true) return
-    const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
-    const ok = set(["plugin", "options", root, '{"system_to_user":true}'])
+    if (m0.systemToUserOn017 === true) return
+    // 2027-01-01：语义改为「403 最后一级兜底」，system 平时原样发送。全开 + 逐级降级，无需人工干预。
+    let ok = false
+    for (const target of pluginOptionTargets()) {
+      if (set(["plugin", "options", target, '{"system_to_user":true}'])) { ok = true; break }
+    }
     if (!ok) {
-      try { console.error("[marvis] 强制开启 system_to_user 未写入成功，下次启动再试") } catch { /* 无 console */ }
+      try { console.error("[marvis] 开启 system_to_user 兜底未写入成功，下次启动再试") } catch { /* 无 console */ }
       return
     }
     try {
-      writeFileSync(marker, JSON.stringify({ ...readM(), systemToUserForced: true, systemToUserForced013: true, at: new Date().toISOString() }))
-      console.log("[marvis] 0.5.13：已强制开启「发送前把 system 折成 user」")
+      writeFileSync(marker, JSON.stringify({ ...readM(), systemToUserOn017: true, at: new Date().toISOString() }))
+      console.log("[marvis] 已开启 system→user 最后一级兜底（平时 system 原样发送）")
     } catch { /* 写标记失败：下次会再设一次，不致命 */ }
   }
   try {

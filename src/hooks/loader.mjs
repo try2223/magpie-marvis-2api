@@ -11,7 +11,6 @@
 
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, PROVIDER, canonicalModelId, isUnavailableModel, SERVED_BY_SLOT, IMAGE_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
 import { llmHeaders } from "../marvis/protocol.mjs"
-import { packTools, unpackToolCallsInJson, createUnpackStream, repackHistory, PACK_THRESHOLD } from "../marvis/tool-pack.mjs"
 import { buildToolBridgeBody, wrapBridgedResponse } from "../marvis/tool-bridge.mjs"
 import { gate as requestGate } from "../marvis/request-gate.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
@@ -65,6 +64,42 @@ const AUTH_EXPIRED = /4100403|登录态过期|未登录/
 /** 403 同签名短路缓存（body hash → 时间戳），issue #32：客户端会把同一份内容重打几十次 */
 const BLOCKED_SIG_TTL_MS = 60_000
 const blockedSignatures = new Map()
+
+/**
+ * 上次成功的兜底级别 + 时间。上游规则一天变好几次（system 放开/收紧、tools 全禁），
+ * 记住最近一次成功的级别当起点，避免每次都先打一发注定失败的请求。10 分钟后重新从「keep」试。
+ */
+const TIER_TTL_MS = 30 * 60 * 1000
+/** 探针间隔：30 分钟用一次 1-token 的极小请求确认「原 system 能不能过」，据此切换起步级别 */
+const PROBE_INTERVAL_MS = 30 * 60 * 1000
+let lastProbeAt = 0
+let tierPreference = { mode: "keep", at: 0 }
+
+/**
+ * 当前兜底级别状态（给插件页面展示用）。
+ * mode: 现行起步级别；at: 上次判定时间；ageMs: 距今毫秒；剩余有效期。
+ */
+export function getTierStatus() {
+  const now = Date.now()
+  const ageMs = tierPreference.at ? now - tierPreference.at : -1
+  return {
+    mode: tierPreference.mode,
+    decidedAt: tierPreference.at ? new Date(tierPreference.at).toISOString() : null,
+    ageMs,
+    ttlMs: TIER_TTL_MS,
+    expiresInMs: tierPreference.at ? Math.max(0, TIER_TTL_MS - ageMs) : 0,
+    probeIntervalMs: PROBE_INTERVAL_MS,
+    lastProbeAgoMs: lastProbeAt ? now - lastProbeAt : -1,
+  }
+}
+
+/** 按偏好排序的三级（keep / official / user） */
+function orderedTiers(allowKeep = true) {
+  const all = allowKeep ? ["keep", "official", "user"] : ["official", "user"]
+  const stale = Date.now() - tierPreference.at > TIER_TTL_MS
+  const pref = stale ? 0 : Math.max(0, all.indexOf(tierPreference.mode))
+  return all.slice(pref).concat(all.slice(0, pref))
+}
 const loggedSigs = new Set()
 /** 单测里默认不启用短路（同一进程内多次相同 body 会互相污染）；需要测时设 MARVIS_BLOCK_SIG_TEST=1 */
 function blockSigEnabled() {
@@ -76,10 +111,9 @@ function hashText(text) {
 
 const CONTENT_FILTER_HINT =
   "上游内容过滤拦截（403 4100406）：不是密钥或登录问题。" +
-  "插件默认会在发送前把 system 折成 user 消息（开关「发送前把 system 折成 user 消息」）；" +
-  "如果这条也被拒，可在供应商卡片里打开「空 system 被拒时改用官方模板」重试一次" +
-  "（官方模板自带 Marvis 身份，会覆盖你的提示词）。" +
-  "还是被拦就把 system 原文贴到插件的 issue：https://github.com/try2223/magpie-marvis-2api/issues 。"
+  "插件发送前会把 tools 折成文本（协议写进 system 固定前缀），system 依次按" +
+  "「原样 → 官方模板前缀 + 原文 → 折成 user」三级自动降级，通常不用手动干预。" +
+  "三级都过了还是 403，就把 system 原文贴到插件的 issue：https://github.com/try2223/magpie-marvis-2api/issues 。"
 
 /**
  * 折叠后垫在最前面的常量说明行（0.5.12）。
@@ -122,9 +156,9 @@ function firstLineOption(input) {
   }
   return {
     systemToUser: switched("system_to_user", true),
+    keepSystem: switched("keep_system", true),
     officialFallback: switched("official_system_fallback", true),
     // 0.5.14：上游 tools ≥3 就 403（issue #45）→ 打包成 [1 原生 + 1 别名]（默认开）
-    toolsPack: switched("tools_pack", true),
     // 0.5.16：上游对部分账号「只要带 tools 就 403」→ 去掉 tools 改文本桥接（默认开）
     toolsBridge: switched("tools_bridge", true),
   }
@@ -480,20 +514,23 @@ export function loaderHook(input, options = {}) {
           //   于是上游收到 `magpie/0.1.4342, AsyncOpenAI/Python 2.32.0` —— 既不是官方 UA，
           //   也可能被当成伪造头触发 4100404 风控）。
           const oursLower = new Set(Object.keys(headers).map((k) => k.toLowerCase()))
+          // magpie 自己注入的 x-magpie-* 头（caller-agent / caller-name / fallback…）不能转发给上游：
+          // 上游按「请求头是不是官方客户端那一套」判风控，多出来的 x-magpie-* 会被当成伪造头。
+          const keep = (key) => !oursLower.has(String(key).toLowerCase()) && !String(key).toLowerCase().startsWith("x-magpie-")
           const merged = {}
           const incoming = init?.headers
           if (incoming && typeof incoming.forEach === "function" && !Array.isArray(incoming)) {
             // Headers 实例
             incoming.forEach((value, key) => {
-              if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+              if (keep(key)) merged[key] = value
             })
           } else if (Array.isArray(incoming)) {
             for (const [key, value] of incoming) {
-              if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+              if (keep(key)) merged[key] = value
             }
           } else {
             for (const [key, value] of Object.entries(incoming ?? {})) {
-              if (!oursLower.has(String(key).toLowerCase())) merged[key] = value
+              if (keep(key)) merged[key] = value
             }
           }
           Object.assign(merged, headers)
@@ -606,24 +643,6 @@ export function loaderHook(input, options = {}) {
             } catch { /* 没有 console 就算了 */ }
           }
           let out = echoRequestedModel(normalizeStreaming(res), shown || wire, wire || "")
-          if (packedThisRequest) {
-            // issue #45 响应侧拆包：别名 tool_call（invoke_mcp_tool）→ 原工具名 + 原参数
-            try {
-              const ct = out.headers.get("content-type") ?? ""
-              if (/event-stream/i.test(ct) && out.body) {
-                out = new Response(out.body.pipeThrough(createUnpackStream()), {
-                  status: out.status, statusText: out.statusText, headers: out.headers,
-                })
-              } else {
-                const raw = await out.text()
-                let parsed = null
-                try { parsed = JSON.parse(raw) } catch { /* 不是 JSON 原样放回 */ }
-                out = parsed && unpackToolCallsInJson(parsed)
-                  ? new Response(JSON.stringify(parsed), { status: out.status, statusText: out.statusText, headers: out.headers })
-                  : new Response(raw, { status: out.status, statusText: out.statusText, headers: out.headers })
-              }
-            } catch { /* 拆包失败不影响主流程：按原样返回 */ }
-          }
           const sameFamily = Boolean(actualModel && wire) && sameModelFamily(actualModel, wire)
           const familyDisplay = sameFamily ? displayForFamily(actualModel) : null
           const shownActual = actualModel
@@ -669,9 +688,11 @@ export function loaderHook(input, options = {}) {
         /** 解析后的请求体 —— 403 兜底重试要用它重建 body */
         let requestJson = null
         /** 本次请求是否把 tools 打包成了 [1 原生 + 1 别名]（issue #45 的 tools ≥3 → 403） */
-        let packedThisRequest = false
         /** 归一后的原始工具列表（打包前）—— 403 时文本桥接要用它写工具说明 */
         let originalTools = null
+        let bridgedUpfront = false
+        let clientWantsStream = false
+        let bridgedFirstMode = "keep"
         /** 未改动过的原始请求体（0.5.13 官方 system 兜底重试用） */
         let originalJson = null
         if (typeof body === "string") {
@@ -707,18 +728,7 @@ export function loaderHook(input, options = {}) {
                 changed = true
               }
               if (Array.isArray(json.tools) && json.tools.length > 0) originalTools = json.tools.slice()
-              // 0.5.14 上游 2026-12-31 起 tools 数量 ≥3 就 403 4100406（issue #45）；0.5.15 起对部分受限账号
-              // 只要 tools 非空就 403（唯一放行 invoke_mcp_tool），改为全量打包进唯一 invoke_mcp_tool（总数 = 1）；响应对侧拆包。
-              if (firstLine.toolsPack !== false && Array.isArray(json.tools) && json.tools.length >= PACK_THRESHOLD) {
-                const packed = packTools(json.tools)
-                if (packed.packed) {
-                  json.tools = packed.tools
-                  packedThisRequest = true
-                  changed = true
-                  // 历史里上一轮的 tool_calls / tool_use 名字也要跟着换成别名（否则对不上 tools 列表）
-                  if (repackHistory(json, packed.packedNames)) changed = true
-                }
-              }
+              // 工具原样发送（不再打包）：被拒时由 tools_bridge 走三级文本桥接。
               try {
                 // 图片 URL / 裸 base64 / Anthropic image 显式归一为 data URI；
                 // 转换不了就本地 400，不再静默丢图或把无效输入交给上游。
@@ -734,15 +744,55 @@ export function loaderHook(input, options = {}) {
                 throw err
               }
             }
-            // ③ 0.5.12：发送前就把 system 折成 user（默认路径）。
-            //   上游 2026-12-28 起拒绝任何非空 system/developer（403 4100406）——换首行、
-            //   换兜底句都救不了，只有去掉 system 角色本身才行。放这里做，后面 403 分支
-            //   就不会因为 system 再撞一次；requestJson 同步成折后的体，避免重试逻辑又折一遍。
-            if (firstLine.systemToUser !== false && unavailableModel === null) {
-              const folded = foldSystemToUser(json)
-              if (folded !== json) {
-                json = folded
-                requestJson = folded
+            // 2027-01-01：上游对 tools 完全掐死（非空即 403），且 system 已放开。
+            // 一级兜底直接放在发送前：system 原样保留 + 工具定义折成文本（tools_bridge 默认开）。
+            // 这样不浪费一次必失败的请求；被拒再升二级（官方模板）、三级（折 user）。
+            if (Array.isArray(json.tools) && json.tools.length > 0) clientWantsStream = json.stream === true
+            // 探针：每 30 分钟一次，按当前启用的级别顺序逐个试（1-token，不带 tools），
+            // 第一个 200 的就是接下来 30 分钟的起步级别。三级（折 user）也在探测范围内。
+            if (firstLine.keepSystem !== false && Array.isArray(json.tools) && json.tools.length > 0
+                && Date.now() - lastProbeAt > PROBE_INTERVAL_MS) {
+              lastProbeAt = Date.now()
+              const sysMsg = (Array.isArray(json.messages) ? json.messages : []).find((m) => m && m.role === "system")
+              const base = { model: json.model, max_tokens: 1, stream: false }
+              const probes = [
+                { mode: "keep", gate: true, body: { ...base, messages: [...(sysMsg ? [sysMsg] : []), { role: "user", content: "ok" }] } },
+                {
+                  mode: "official",
+                  gate: firstLine.officialFallback === true,
+                  body: { ...base, messages: [...(sysMsg ? [{ role: "system", content: OFFICIAL_SYSTEM_FALLBACK }] : []), { role: "user", content: "ok" }] },
+                },
+                {
+                  mode: "user",
+                  gate: firstLine.systemToUser !== false,
+                  body: sysMsg ? foldSystemToUser({ ...base, messages: [sysMsg, { role: "user", content: "ok" }] }) : null,
+                },
+              ]
+              for (const p of probes) {
+                if (!p.gate || !p.body) continue
+                try {
+                  const pr = await callUpstream(JSON.stringify(p.body))
+                  try { await pr.body?.cancel?.() } catch {}
+                  if (pr.ok) {
+                    tierPreference = { mode: p.mode, at: Date.now() }
+                    try { console.error(`[marvis] 探针：${p.mode} 放行 → 起步级别 ${p.mode}`) } catch {}
+                    break
+                  }
+                  try { console.error(`[marvis] 探针：${p.mode} 被拒(${pr.status})`) } catch {}
+                } catch { /* 探针失败继续试下一级 */ }
+              }
+            }
+            if (firstLine.toolsBridge !== false && Array.isArray(json.tools) && json.tools.length > 0) {
+              bridgedFirstMode = orderedTiers(firstLine.keepSystem !== false)[0]
+              const bridged = buildToolBridgeBody(json, json.tools, {
+                systemMode: bridgedFirstMode,
+                officialSystem: OFFICIAL_SYSTEM_FALLBACK,
+                deepenPrefix: DEEPEN_PREFIX,
+              })
+              if (bridged) {
+                json = bridged
+                requestJson = bridged
+                bridgedUpfront = true
                 changed = true
               }
             }
@@ -780,6 +830,14 @@ export function loaderHook(input, options = {}) {
         }
 
         if (response.ok) {
+          if (bridgedUpfront) {
+            try {
+              const wrapped = await wrapBridgedResponse(response, clientWantsStream, String((requestJson && requestJson.model) || ""), originalTools || [])
+              tierPreference = { mode: bridgedFirstMode, at: Date.now() }
+              try { console.error(`[marvis] 发送前工具文本桥接成功 fallback=tool_bridge_${bridgedFirstMode}`) } catch {}
+              return finalizeResponse(wrapped)
+            } catch { /* 解析失败就按原样返回 */ }
+          }
           return finalizeResponse(response)
         }
 
@@ -840,23 +898,48 @@ export function loaderHook(input, options = {}) {
           //   先把工具改写成文本桥接重试一次（去掉 tools，工具定义写进 user 消息，响应侧还原 tool_calls）。
           // 没带工具或桥接没成功时，再走原来的官方 system 兜底（开关 official_system_fallback）。
           let fallback = "none"
-          if (firstLine.toolsBridge !== false && Array.isArray(originalTools) && originalTools.length > 0 && (requestJson || originalJson)) {
-            const bridged = buildToolBridgeBody(requestJson || originalJson, originalTools, OFFICIAL_SYSTEM_FALLBACK)
-            if (bridged) {
+          if (bridgedUpfront && firstLine.toolsBridge !== false && Array.isArray(originalTools) && originalTools.length > 0 && originalJson) {
+            // 三级兜底（tools 被完全掐死时的递进降级，每级都做文本桥，只改 system 的处理）：
+            //   ① keep     保留客户端原 system（权重最高；2027-01-01 实测上游已放开 system）
+            //   ② official 换成官方 Marvis 模板
+            //   ③ user     折成最前面一条独立 user 消息
+            const order = orderedTiers(firstLine.keepSystem !== false)
+            const rest = order.slice(order.indexOf(bridgedFirstMode) + 1).concat(order.slice(0, Math.max(0, order.indexOf(bridgedFirstMode))))
+            const tiers = rest.map((mode) => ({
+              mode,
+              name: mode === "official" ? "tool_bridge_official_system" : mode === "user" ? "tool_bridge_system_to_user" : "tool_bridge",
+              gate: mode === "official" ? firstLine.officialFallback === true
+                : mode === "user" ? firstLine.systemToUser !== false
+                : true,
+            })).filter((t) => t.mode !== bridgedFirstMode)
+            for (const tier of tiers) {
+              if (tier.gate === false) continue
+              const bridged = buildToolBridgeBody(requestJson || originalJson, originalTools, {
+                systemMode: tier.mode,
+                officialSystem: OFFICIAL_SYSTEM_FALLBACK,
+                deepenPrefix: DEEPEN_PREFIX,
+              })
+              if (!bridged) continue
               try {
                 const r2 = await callUpstream(JSON.stringify(bridged))
                 if (r2.ok) {
                   try {
-                    const wants = Boolean(requestJson && requestJson.stream === true)
-                    const wrapped = await wrapBridgedResponse(r2, wants, String(bridged.model || ""))
-                    try { console.error("[marvis] 403 工具文本桥接重试成功 fallback=tool_bridge") } catch {}
+                    const wrapped = await wrapBridgedResponse(r2, clientWantsStream, String(bridged.model || ""), originalTools || [])
+                    tierPreference = { mode: tier.mode, at: Date.now() }
+                    try { console.error(`[marvis] 403 工具文本桥接重试成功 fallback=${tier.name}`) } catch {}
                     return finalizeResponse(wrapped)
-                  } catch { fallback = "tool_bridge_parse_failed" }
+                  } catch {
+                    fallback = `${tier.name}_parse_failed`
+                    try {
+                      const raw = await r2.clone().text().catch(() => "")
+                      console.error(`[marvis] 桥接回包解析失败 tier=${tier.mode} 头部=${String(raw).slice(0, 200).replace(/\s+/g, " ")}`)
+                    } catch { /* 日志失败无所谓 */ }
+                  }
                 } else {
-                  fallback = "tool_bridge_still_blocked"
+                  fallback = `${tier.name}_still_blocked`
                   try { await r2.body?.cancel?.() } catch {}
                 }
-              } catch { fallback = "tool_bridge_failed" }
+              } catch { fallback = `${tier.name}_failed` }
             }
           }
           if (fallback === "none" && firstLine.officialFallback === true && originalJson) {
@@ -870,6 +953,22 @@ export function loaderHook(input, options = {}) {
                 }
                 fallback = "official_system_still_blocked"
               } catch { fallback = "official_system_failed" }
+            }
+          }
+          // 最后一级：把 system 折成 user（system_to_user 开关，默认开）。上游若重新收紧 system，无需人工干预。
+          // 只在「没走工具桥接」的路径上补这一级（带工具的请求已在桥接三级里折过 system，再折一次没意义）。
+          const bridgedPath = Array.isArray(originalTools) && originalTools.length > 0 && firstLine.toolsBridge !== false
+          if (!bridgedPath && firstLine.systemToUser !== false && originalJson) {
+            const folded = foldSystemToUser(originalJson)
+            if (folded !== originalJson) {
+              try {
+                const r3 = await callUpstream(JSON.stringify(folded))
+                if (r3.ok) {
+                  try { console.error("[marvis] 403 system→user 兜底重试成功 fallback=system_to_user") } catch {}
+                  return finalizeResponse(normalizeStreaming(r3))
+                }
+                fallback = "system_to_user_still_blocked"
+              } catch { fallback = "system_to_user_failed" }
             }
           }
           // 记下签名：60 秒内同样的字节再来就直接本地短路（issue #32）

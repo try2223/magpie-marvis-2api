@@ -181,6 +181,18 @@
   <h1>Marvis</h1>
   <p class="lead">腾讯 Marvis 的账号、额度与设备 QIMEI36。</p>
 
+  <div class="glass card" id="tierCard" style="margin-bottom:14px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-weight:600">当前 system 起步级别（探针判定）</span>
+      <span id="tierMode" class="tag" style="font-size:13px">—</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px">
+      <span style="font-weight:600">Tools 生效情况</span>
+      <span id="toolsMode" class="tag" style="font-size:13px">—</span>
+    </div>
+    <div id="tierMeta" class="muted" style="font-size:12px;margin-top:8px"></div>
+  </div>
+
   <div class="flow">
     <div class="col">
   <section id="accounts-sec">
@@ -417,6 +429,40 @@ $("clear").onclick = async () => {
   input.value = ""
   $("save").onclick()
 }
+
+// 当前生效的兜底等级
+const TIER_TEXT = {
+  keep: "① 原 system",
+  official: "② 官方模板前缀 + 原文",
+  user: "③ 原 system 折 user",
+};
+async function loadTier() {
+  try {
+    const r = await fetch("api/tier")
+    const d = await r.json()
+    const t = d && d.tier
+    const modeEl = document.getElementById("tierMode")
+    const toolsEl = document.getElementById("toolsMode")
+    const metaEl = document.getElementById("tierMeta")
+    if (!t || !t.mode || !t.decidedAt) {
+      if (modeEl) modeEl.textContent = "尚未判定"
+    } else {
+      if (modeEl) modeEl.textContent = TIER_TEXT[t.mode] || t.mode
+    }
+    if (toolsEl) {
+      toolsEl.textContent = d && d.toolsBridge === false ? "① 原 tools" : "② Tools 折成文本"
+    }
+    if (metaEl && t && t.mode) {
+      const left = t.expiresInMs > 0 ? Math.round(t.expiresInMs / 60000) + " 分钟后重探" : "下一请求探针判定"
+      metaEl.textContent =
+        "判定时间 " + (t.decidedAt ? new Date(t.decidedAt).toLocaleTimeString() : "—") +
+        " · " + left +
+        (t.lastProbeAgoMs >= 0 ? " · 上次探针 " + Math.round(t.lastProbeAgoMs / 60000) + " 分钟前" : "")
+    }
+  } catch { /* 页面照常用 */ }
+}
+loadTier()
+setInterval(loadTier, 30000)
 
 // 一键从本机官方 Marvis 客户端读 qimei36（服务端扫 %APPDATA%\Tencent\Marvis）
 $("fromOfficial").onclick = async () => {

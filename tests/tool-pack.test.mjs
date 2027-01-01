@@ -116,55 +116,9 @@ function req3(stream) {
   }
 }
 
-test("端到端：发出去只有 1 个 invoke_mcp_tool（全部工具打包），响应 200 并拆回 Bash", async () => {
-  const s = stubFetch(() => new Response(JSON.stringify({
-    id: "x", choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", tool_calls: [
-      { id: "call_1", type: "function", function: { name: PACKED_TOOL_NAME, arguments: '{"tool_name":"Bash","arguments":{"x":"ls"}}' } },
-    ] } }],
-  }), { status: 200, headers: { "content-type": "application/json" } }))
-  try {
-    const d = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
-    const r = req3(false)
-    const res = await d.fetch(r.url, r.init)
-    assert.equal(res.status, 200)
-    const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.tools.length, 1)
-    assert.equal(sent.tools[0].function.name, PACKED_TOOL_NAME)
-    assert.match(sent.tools[0].function.description, /### Read/)
-    assert.match(sent.tools[0].function.description, /### Bash/)
-    assert.match(sent.tools[0].function.description, /### Edit/)
-    const body = await res.json()
-    const tc = body.choices[0].message.tool_calls[0]
-    assert.equal(tc.function.name, "Bash")
-    assert.equal(tc.function.arguments, '{"x":"ls"}')
-  } finally { s.restore() }
-})
 
-test("端到端：2 个工具也全量打包成 1 个 invoke_mcp_tool；0 个工具原样不动", async () => {
-  const s = stubFetch(() => new Response(JSON.stringify({
-    id: "x", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }],
-  }), { status: 200, headers: { "content-type": "application/json" } }))
-  try {
-    const d = await loaderHook({ magpie: { option: () => undefined } })(async () => AUTH)
-    const r = req3(false)
-    const body = JSON.parse(r.init.body)
-    body.tools = body.tools.slice(0, 2)
-    r.init.body = JSON.stringify(body)
-    await d.fetch(r.url, r.init)
-    const sent = JSON.parse(s.calls[0].init.body)
-    assert.equal(sent.tools.length, 1)
-    assert.equal(sent.tools[0].function.name, PACKED_TOOL_NAME)
-    assert.deepEqual(sent.tools[0].function.parameters.properties.tool_name.enum, ["Read", "Bash"])
 
-    const r0 = req3(false)
-    const b0 = JSON.parse(r0.init.body)
-    b0.tools = []
-    r0.init.body = JSON.stringify(b0)
-    await d.fetch(r0.url, r0.init)
-    const sent0 = JSON.parse(s.calls[1].init.body)
-    assert.equal(sent0.tools.length, 0)
-  } finally { s.restore() }
-})
+
 
 test("repackHistory：历史 tool_calls / tool_use / tool_choice 里被打包的工具 → 改指别名", async () => {
   const { repackHistory } = await import("../src/marvis/tool-pack.mjs")
