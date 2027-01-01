@@ -1,4 +1,4 @@
-// bridge-stream.mjs —— 流式文本桥接（#45 建议 + 我们的协议/全量解析器兜底）
+// bridge-stream.mjs —— 流式文本桥接（我们的协议 + 全量解析器兜底）
 //
 // 背景：桥接请求去掉 tools 后上游允许 stream:true。与其强制 stream:false 等整条说完再合成 SSE，
 // 不如边收边发：正文（以及 reasoning_content）照常往下流，遇到我们约定的 ```exec 代码块

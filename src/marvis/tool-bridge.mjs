@@ -243,10 +243,10 @@ export function buildToolBridgeBody(json, tools, opts = {}) {
   const block = prompt ? BRIDGE_PROMPT_HEADER + prompt : ""
 
   // 协议写进 system 固定前缀（cache）：位置固定在请求开头，连续轮次逐字节一致；
-  // 再也不追加到最后一条 user（那条每轮都变，DeepSeek 前缀缓存从这里往后全废——zhuweiyou #31）
+  // 再也不追加到最后一条 user（那条每轮都变，DeepSeek 前缀缓存从这里往后全废）
   stripBridgeBlocks(out.messages)
   if (mode === "official" && official.trim()) {
-    // 官方模板只要逐字在 system 开头就行（3,535 字前缀），后面可以跟调用方原文（jixing475 0.3.9）
+    // 官方模板只要逐字在 system 开头就行（3,535 字前缀），后面可以跟调用方原文
     const clientText = collectSystemText(out.messages)
     const content = clientText ? `${official}\n\n${clientText}` : official
     out.messages = [{ role: "system", content }, ...stripSystemMessages(out.messages)]

@@ -1,4 +1,4 @@
-// tests/bridge-stream.test.mjs —— 流式文本桥接（#45 建议 + 我们的协议/兜底）
+// tests/bridge-stream.test.mjs —— 流式文本桥接（协议 + 兜底）
 import test from "node:test"
 import assert from "node:assert/strict"
 

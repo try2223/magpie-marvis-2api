@@ -94,7 +94,7 @@ export function packTools(tools) {
 /**
  * 请求历史里的「已打包工具调用」重新打包（多轮对话用）。
  * 上一轮 assistant 的 tool_calls 里名字还是原始工具名（配合上轮的 tools 列表）；本轮 tools 已换成
- * [invoke_mcp_tool]，历史里若还写原名，模型会对不上账（pawamamama 在 #45 里点到的）。
+ * [invoke_mcp_tool]，历史里若还写原名，模型会对不上账。
  * 只改名字属于 packedNames 的那些；返回是否改过。
  */
 export function repackHistory(json, packedNames) {
