@@ -1,6 +1,30 @@
 {
   "days": [
     {
+      "assets": 137,
+      "checksums": 0,
+      "date": "2026-12-24",
+      "forks": 7,
+      "open_issues": 0,
+      "others": 0,
+      "packages": 664,
+      "scripts": 13,
+      "stars": 52,
+      "total": 677
+    },
+    {
+      "assets": 137,
+      "checksums": 0,
+      "date": "2026-12-25",
+      "forks": 7,
+      "open_issues": 0,
+      "others": 0,
+      "packages": 691,
+      "scripts": 20,
+      "stars": 53,
+      "total": 711
+    },
+    {
       "assets": 188,
       "checksums": 0,
       "date": "2027-01-01",
