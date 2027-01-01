@@ -17,6 +17,7 @@ import { ImageError, generateImages } from "../marvis/image.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
 import { OFFICIAL_SYSTEM_FALLBACK } from "../marvis/official-system.mjs"
+import { validateRequest, validateToolHistory } from "../marvis/protocol-contract.mjs"
 
 /**
  * 上游说「模型不行」的信号 —— 只收**模型级**的，映射成 404（搁置这个模型，不打死账号）。
@@ -712,6 +713,11 @@ export function loaderHook(input, options = {}) {
             /* 不是 JSON 就原样转发 */
           }
           if (json && typeof json === "object") {
+            // issue #56：发往上游之前先做协议预检（不支持的 tool 类型 / 角色 / 历史不完整直接 400）
+            const pre = validateRequest(json)
+            if (!pre.ok) return errorResponse(400, pre.code, pre.message)
+            const hist = validateToolHistory(json.messages)
+            if (!hist.ok) return errorResponse(400, hist.code, hist.message)
             requestJson = json
             try { originalJson = JSON.parse(JSON.stringify(json)) } catch { originalJson = json }
             let changed = false

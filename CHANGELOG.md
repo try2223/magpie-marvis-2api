@@ -1,3 +1,13 @@
+## 0.5.19 — 2027-01-01
+
+**协议预检、tool 历史状态机、流完整性（issue #56 后续）**
+
+- 新增 `protocol-contract.mjs`：发往上游之前做**请求预检**——不支持的 tool 类型（非 function 的 OpenAI 工具 / 非 Anthropic 形状）、未知消息角色、已废弃的 `functions` 字段直接 400，不出网
+- **tool 历史完整性校验**：重复 `tool_call_id`、未知/重复的 tool 结果 id、tool 调用没收齐结果就出现后续消息、结尾缺结果 → 400 `invalid_tool_history`（并行结果乱序返回仍然合法）
+- 流式桥接补**完整性判定**：必须同时收到 `finish_reason` 与 `[DONE]` 才交付 `tool_calls`；流中断则不交付，并发一条 `bridge_incomplete_stream` 错误事件
+- 推理解释（reasoning）照常实时；日志改为结构化字段（`protocol_mode` / `protocol_validation` / `validated_tool_calls` / `tool_execution_status`），不记参数原文
+- README 增加「严格校验」说明与能力兼容性矩阵
+
 ## 0.5.18 — 2027-01-01
 
 **工具桥接改为 fail-closed 严格校验（issue #56）**

@@ -335,7 +335,14 @@ export function applyBridgeCalls(json, tools = [], request = {}) {
         msg.content = "（上一步的调用格式有误，已丢弃模型复述的协议文本；请重试）"
       }
       try {
-        console.error(`[marvis] 桥接解析: calls=0${rejected ? ` rejected=${rejected}` : ""}`)
+        console.error("[marvis] bridge " + JSON.stringify({
+          protocol_mode: "bridge",
+          protocol_validation: rejected ? "fail" : "none",
+          validated_tool_calls: 0,
+          rejected: rejected || null,
+          echo: Boolean(echo),
+          tool_execution_status: "unknown",
+        }))
       } catch { /* 无 console */ }
       continue
     }
@@ -348,7 +355,12 @@ export function applyBridgeCalls(json, tools = [], request = {}) {
     choice.finish_reason = "tool_calls"
     count += calls.length
     try {
-      console.error(`[marvis] 桥接解析: calls=${calls.length}`)
+      console.error("[marvis] bridge " + JSON.stringify({
+        protocol_mode: "bridge",
+        protocol_validation: "pass",
+        validated_tool_calls: calls.length,
+        tool_execution_status: "unknown",
+      }))
     } catch { /* 无 console */ }
   }
   return count

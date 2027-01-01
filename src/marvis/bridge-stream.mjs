@@ -27,7 +27,14 @@ export function createBridgeStreamRewriter({ tools = [], request = {} } = {}) {
       finished = true
       const r = parseStrictBridge(text, tools, request)
       try {
-        console.error(`[marvis] 桥接解析: calls=${r.calls.length}${r.rejected ? ` rejected=${r.rejected}` : ""}${r.echo ? " echo" : ""}`)
+        console.error("[marvis] bridge " + JSON.stringify({
+          protocol_mode: "bridge",
+          protocol_validation: r.calls.length && !r.rejected ? "pass" : (r.rejected ? "fail" : "none"),
+          validated_tool_calls: r.calls.length,
+          rejected: r.rejected || null,
+          echo: Boolean(r.echo),
+          tool_execution_status: "unknown",
+        }))
       } catch { /* 无 console */ }
       if (r.calls.length) return [{ calls: r.calls }]
       if (r.echo) return [{ echo: true }]
@@ -65,6 +72,25 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
     async start(controller) {
       const write = (s) => { if (s) controller.enqueue(enc.encode(s)) }
       try {
+        const consume = (line) => {
+          if (!line.startsWith("data:")) return
+          const payload = line.slice(5).trim()
+          if (!payload) return
+          if (payload === "[DONE]") { sawDone = true; return }
+          let j = null
+          try { j = JSON.parse(payload) } catch { return }
+          if (!id && typeof j.id === "string") id = j.id
+          if (created == null && typeof j.created === "number") created = j.created
+          if (typeof j.model === "string" && j.model) model = j.model
+          const ch = j.choices && j.choices[0]
+          if (!ch) return
+          const d = ch.delta || {}
+          if (typeof d.reasoning_content === "string" && d.reasoning_content) {
+            write(sse({ reasoning_content: d.reasoning_content }))
+          }
+          if (typeof d.content === "string" && d.content) rewriter.pushText(d.content)
+          if (ch.finish_reason) finishReason = ch.finish_reason
+        }
         const reader = upstreamRes.body.getReader()
         for (;;) {
           const { done, value } = await reader.read()
@@ -74,32 +100,23 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
           while ((nl = leftover.indexOf("\n")) >= 0) {
             const line = leftover.slice(0, nl).replace(/\r$/, "").trim()
             leftover = leftover.slice(nl + 1)
-            if (!line.startsWith("data:")) continue
-            const payload = line.slice(5).trim()
-            if (!payload) continue
-            if (payload === "[DONE]") { sawDone = true; continue }
-            let j = null
-            try { j = JSON.parse(payload) } catch { continue }
-            if (!id && typeof j.id === "string") id = j.id
-            if (created == null && typeof j.created === "number") created = j.created
-            if (typeof j.model === "string" && j.model) model = j.model
-            const ch = j.choices && j.choices[0]
-            if (!ch) continue
-            const d = ch.delta || {}
-            if (typeof d.reasoning_content === "string" && d.reasoning_content) {
-              write(sse({ reasoning_content: d.reasoning_content }))
-            }
-            if (typeof d.content === "string" && d.content) rewriter.pushText(d.content)
-            if (ch.finish_reason) finishReason = ch.finish_reason
+            consume(line)
           }
         }
-        // 流结束：严格校验后一次性交付
-        for (const ev of rewriter.finish()) {
+        // 上游的 data: [DONE] 常常没有结尾换行（issue #43），流结束时把 leftover 也读完
+        leftover += dec.decode()
+        for (const raw of leftover.split("\n")) consume(raw.replace(/\r$/, "").trim())
+        leftover = ""
+        // 流完整性：必须有 finish_reason 且收到 [DONE]，否则按中断处理（不交付任何工具调用）
+        const complete = sawDone && Boolean(finishReason)
+        const events = rewriter.finish()
+        for (const ev of events) {
           if (ev.echo) {
             write(sse({ content: "（模型复述了内部提示词，已丢弃；请重试或换个说法）" }))
           } else if (ev.text) {
             write(sse({ content: ev.text }))
           } else if (Array.isArray(ev.calls) && ev.calls.length) {
+            if (!complete) continue // fail-closed：流不完整 → 整批不交付
             sawToolCalls = true
             write(sse({
               tool_calls: ev.calls.map((c) => ({
@@ -111,14 +128,16 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
             }))
           }
         }
+        if (!complete) {
+          try { console.error(`[marvis] bridge stream incomplete: done=${sawDone} finish=${finishReason || "-"} → 不交付工具调用`) } catch { /* 无 console */ }
+          write(`data: ${JSON.stringify({ error: { type: "upstream_error", code: "bridge_incomplete_stream", message: "上游流提前结束，未交付工具调用；请重试" } })}\n\n`)
+        }
         write(sse({}, sawToolCalls ? "tool_calls" : (finishReason || "stop")))
         write("data: [DONE]\n\n")
       } catch (e) {
         try { controller.error(e) } catch { /* ignore */ }
         return
       }
-      // 上游没给 [DONE]（提前断流）：按未完成处理，不交付调用
-      if (!sawDone && sawToolCalls) { /* 已交付的调用在完整流下才可能到这里，无需额外处理 */ }
       controller.close()
     },
   })

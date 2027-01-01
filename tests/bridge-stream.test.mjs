@@ -101,3 +101,34 @@ test("wrapBridgedStreamResponse：reasoning 实时、调用在流尾统一交付
   assert.match(text, /"finish_reason":"tool_calls"/)
   assert.match(text, /data: \[DONE\]\n\n$/)
 })
+
+test("流不完整（没有 finish_reason / [DONE]）→ 不交付 tool_calls，输出错误事件", async () => {
+  const enc = new TextEncoder()
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```' }, finish_reason: null }] })}\n\n`))
+      c.close() // 直接断了，没有 finish_reason 也没有 [DONE]
+    },
+  })
+  const upstream = new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
+  const text = await wrapBridgedStreamResponse(upstream, "m", tools).text()
+  assert.ok(!/"tool_calls"/.test(text), "断流不能交付 tool_calls")
+  assert.match(text, /bridge_incomplete_stream/)
+  assert.match(text, /data: \[DONE\]/)
+})
+
+test("[DONE] 没有结尾换行也算完整（上游常见形态）", async () => {
+  const enc = new TextEncoder()
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```' }, finish_reason: null }] })}\n\n`))
+      c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`))
+      c.enqueue(enc.encode("data: [DONE]")) // 没有 \n
+      c.close()
+    },
+  })
+  const upstream = new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
+  const text = await wrapBridgedStreamResponse(upstream, "m", tools).text()
+  assert.match(text, /"tool_calls"/)
+  assert.match(text, /"name":"Bash"/)
+})
