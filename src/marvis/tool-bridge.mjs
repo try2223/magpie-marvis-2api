@@ -315,18 +315,25 @@ function guessToolByKeys(obj, tools) {
   const keys = Object.keys(obj || {}).filter((k) => normKey(k) !== "tooltitle").map(normKey)
   let best = null
   let bestScore = 0
+  let tied = false
   for (const d of defs) {
     const props = Object.keys((d.parameters && d.parameters.properties) || {}).map(normKey)
     const score = keys.filter((k) => props.includes(k)).length
-    if (score > bestScore) { bestScore = score; best = d.name }
+    if (score > bestScore) {
+      bestScore = score
+      best = d.name
+      tied = false
+    } else if (score > 0 && score === bestScore) {
+      tied = true
+    }
   }
-  if (best) return best
+  if (bestScore > 0) return tied ? null : best
   if (defs.length === 1) return defs[0].name
-  const byName = defs.find((d) => {
+  const byNameMatches = defs.filter((d) => {
     const n = normKey(d.name)
     return keys.some((k) => (k && n && (k.includes(n) || n.includes(k))))
   })
-  return byName ? byName.name : null
+  return byNameMatches.length === 1 ? byNameMatches[0].name : null
 }
 
 function parseCallPayload(inner, tools = []) {
@@ -654,6 +661,8 @@ function cleanRest(text) {
 }
 
 export function parseBridgedToolCalls(text, tools = []) {
+  // 检出模型复述协议文本时 fail-closed：整条丢弃，不产出任何 tool_calls
+  if (looksLikeProtocolEcho(text)) return { calls: [], rest: typeof text === "string" ? text : "" }
   const r = parseBridgedToolCallsRaw(text, tools)
   if (!r || !Array.isArray(r.calls)) return r
   if (!r.calls.length) return r

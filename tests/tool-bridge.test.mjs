@@ -339,7 +339,7 @@ test("参数为空的调用不发出去（避免客户端判 invalid tool call�
 })
 
 
-test("模型复述协议文本 → 正文清空，不泄露给用户", () => {
+test("模型复述协议文本 → 整条丢弃，不产出 tool_calls 且不泄露正文 (#56)", () => {
   const tools = [{ type: "function", function: { name: "shell_execute", description: "", parameters: { type: "object", properties: { command: {} } } } }]
   const echo = [
     "【本地执行器协议】",
@@ -351,10 +351,25 @@ test("模型复述协议文本 → 正文清空，不泄露给用户", () => {
     '{"name":"shell_execute","arguments":{"command":"ls"}}',
     "```",
   ].join("\n")
+  const parsed = parseBridgedToolCalls(echo, tools)
+  assert.equal(parsed.calls.length, 0, "协议复述不应产出任何 tool_call")
+
   const json = { choices: [{ message: { role: "assistant", content: echo }, finish_reason: "stop" }] }
   const n = applyBridgeCalls(json, tools)
-  assert.equal(n, 1, "调用仍要被识别")
-  assert.equal(json.choices[0].message.content, null, "复述的协议文本不能留在正文")
+  assert.equal(n, 0, "检出协议复述时整条丢弃、不产出 tool_calls")
+  assert.equal(json.choices[0].message.tool_calls, undefined)
+  assert.ok(!String(json.choices[0].message.content || "").includes("【本地执行器协议】"), "复述的协议文本不能留在正文")
+})
+
+test("缺工具名且多工具参数结构相同（lookup_a / lookup_b）→ 唯一最高分才认，同分不出调用且与顺序无关 (#56)", () => {
+  const lookupA = { type: "function", function: { name: "lookup_a", parameters: { type: "object", properties: { query: { type: "string" } } } } }
+  const lookupB = { type: "function", function: { name: "lookup_b", parameters: { type: "object", properties: { query: { type: "string" } } } } }
+  const payload = '```exec\n{"query":"hello"}\n```'
+
+  const r1 = parseBridgedToolCalls(payload, [lookupA, lookupB])
+  const r2 = parseBridgedToolCalls(payload, [lookupB, lookupA])
+  assert.equal(r1.calls.length, 0, "同分歧义时不应产出 tool_call")
+  assert.equal(r2.calls.length, 0, "交换工具顺序后结果必须一致")
 })
 
 test("DSML invoke 名字不在工具表 → 保留原名，绝不按参数猜成别的工具", () => {
