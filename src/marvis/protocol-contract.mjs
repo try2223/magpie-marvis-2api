@@ -31,6 +31,19 @@ function unsupported(code, message) {
 export function validateRequest(json) {
   if (!isObj(json)) return { ok: true }
 
+  // ---- Responses API（input 形状）：工具协议未实现 → 明确说不支持 ----
+  if (json.input !== undefined) {
+    if (Array.isArray(json.tools) && json.tools.length > 0) {
+      return unsupported("protocol_unsupported", "Responses API 的 tools 不支持（请用 /v1/chat/completions）")
+    }
+    return { ok: true }
+  }
+
+  // ---- 已废弃的旧字段 ----
+  if (json.functions !== undefined || json.function_call !== undefined) {
+    return unsupported("protocol_unsupported", "不支持已废弃的 functions / function_call 字段")
+  }
+
   // ---- tools ----
   if (json.tools !== undefined && json.tools !== null) {
     if (!Array.isArray(json.tools)) return unsupported("protocol_unsupported", "tools 必须是数组")
@@ -49,8 +62,22 @@ export function validateRequest(json) {
       return unsupported("protocol_unsupported", `不支持的 tool 类型：${String(t.type ?? "(无 type)")}`)
     }
   }
-  if (json.functions !== undefined) {
-    return unsupported("protocol_unsupported", "不支持已废弃的 functions / function_call 字段")
+
+  // ---- tool_choice 形状 ----
+  if (json.tool_choice !== undefined && json.tool_choice !== null) {
+    const tc = json.tool_choice
+    const okString = tc === "auto" || tc === "none" || tc === "required"
+    const okObj = isObj(tc) && (
+      (tc.type === "function" && isObj(tc.function) && typeof tc.function.name === "string" && tc.function.name.trim())
+      || (typeof tc.type === "string" && ["auto", "any", "none"].includes(tc.type))
+    )
+    if (!okString && !okObj) return unsupported("protocol_unsupported", "tool_choice 形状不支持")
+  }
+
+  // ---- n / parallel_tool_calls 类型 ----
+  if (json.n !== undefined && json.n !== 1) return unsupported("protocol_unsupported", "不支持 n≠1（多候选回复）")
+  if (json.parallel_tool_calls !== undefined && typeof json.parallel_tool_calls !== "boolean") {
+    return unsupported("protocol_unsupported", "parallel_tool_calls 必须是布尔")
   }
 
   // ---- messages ----
@@ -71,7 +98,6 @@ export function validateRequest(json) {
  */
 export function validateToolHistory(messages) {
   if (!Array.isArray(messages)) return { ok: true }
-  const seen = new Set()
   const pending = new Set()
   for (const msg of messages) {
     if (!isObj(msg)) continue
@@ -86,11 +112,14 @@ export function validateToolHistory(messages) {
     }
     if (msg.role === "assistant" && msg.tool_calls !== undefined) {
       if (!Array.isArray(msg.tool_calls)) return { ok: false, code: "invalid_tool_history", message: "tool_calls 不是数组" }
+      // 判重只在「同一轮」（同一条 assistant 消息）内做：id 跨轮复用是合法的
+      // （例：网关注入的 call_text_1 每轮从 1 重新编号，见 issue #63）
+      const roundSeen = new Set()
       for (const call of msg.tool_calls) {
         const id = call && typeof call === "object" ? call.id : undefined
         if (typeof id !== "string" || !id) return { ok: false, code: "invalid_tool_history", message: "tool_call 缺少有效 id" }
-        if (seen.has(id)) return { ok: false, code: "invalid_tool_history", message: `tool_call id 重复：${id}` }
-        seen.add(id)
+        if (roundSeen.has(id)) return { ok: false, code: "invalid_tool_history", message: `同一轮内 tool_call id 重复：${id}` }
+        roundSeen.add(id)
         pending.add(id)
       }
     }

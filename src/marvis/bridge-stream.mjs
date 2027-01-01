@@ -13,6 +13,7 @@ import { parseStrictBridge } from "./strict-bridge.mjs"
 export function createBridgeStreamRewriter({ tools = [], request = {} } = {}) {
   let text = ""
   let finished = false
+  let lastRejected = null
 
   return {
     get suppressed() { return false },
@@ -26,6 +27,7 @@ export function createBridgeStreamRewriter({ tools = [], request = {} } = {}) {
       if (finished) return []
       finished = true
       const r = parseStrictBridge(text, tools, request)
+      lastRejected = r.rejected || null
       try {
         console.error("[marvis] bridge " + JSON.stringify({
           protocol_mode: "bridge",
@@ -36,10 +38,12 @@ export function createBridgeStreamRewriter({ tools = [], request = {} } = {}) {
           tool_execution_status: "unknown",
         }))
       } catch { /* 无 console */ }
+      if (r.rejected) return [{ rejected: r.rejected }]
       if (r.calls.length) return [{ calls: r.calls }]
       if (r.echo) return [{ echo: true }]
       return r.rest ? [{ text: r.rest }] : []
     },
+    get rejected() { return lastRejected },
   }
 }
 
@@ -59,6 +63,9 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
   let toolIndex = 0
   let sawToolCalls = false
   let leftover = ""
+  let invalidReason = null
+  let sawDataAfterDone = false
+  let contentAfterFinish = false
 
   const sse = (delta, fr = null) => `data: ${JSON.stringify({
     id: id || "chatcmpl-stream",
@@ -76,15 +83,22 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
           if (!line.startsWith("data:")) return
           const payload = line.slice(5).trim()
           if (!payload) return
+          if (sawDone) { sawDataAfterDone = true; return }
           if (payload === "[DONE]") { sawDone = true; return }
           let j = null
-          try { j = JSON.parse(payload) } catch { return }
+          try { j = JSON.parse(payload) } catch { invalidReason = invalidReason || "malformed_sse_frame"; return }
+          if (j && j.error) { invalidReason = invalidReason || "upstream_error"; return }
           if (!id && typeof j.id === "string") id = j.id
           if (created == null && typeof j.created === "number") created = j.created
           if (typeof j.model === "string" && j.model) model = j.model
           const ch = j.choices && j.choices[0]
           if (!ch) return
           const d = ch.delta || {}
+          if (d.tool_calls !== undefined || d.function_call !== undefined) {
+            invalidReason = invalidReason || "unexpected_native_tool_calls"
+            return
+          }
+          if (finishReason && (typeof d.content === "string" && d.content)) contentAfterFinish = true
           if (typeof d.reasoning_content === "string" && d.reasoning_content) {
             write(sse({ reasoning_content: d.reasoning_content }))
           }
@@ -107,16 +121,35 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
         leftover += dec.decode()
         for (const raw of leftover.split("\n")) consume(raw.replace(/\r$/, "").trim())
         leftover = ""
-        // 流完整性：必须有 finish_reason 且收到 [DONE]，否则按中断处理（不交付任何工具调用）
-        const complete = sawDone && Boolean(finishReason)
+        // 流完整性：必须有 finish_reason 且收到 [DONE]，且没有协议层面的破损
+        const complete = sawDone && Boolean(finishReason) && !sawDataAfterDone && !contentAfterFinish
         const events = rewriter.finish()
+        const rejected = invalidReason
+          || rewriter.rejected
+          || (sawDataAfterDone ? "data_after_done" : null)
+          || (contentAfterFinish ? "content_after_finish" : null)
+        const callEvents = events.filter((e) => Array.isArray(e.calls) && e.calls.length)
+        const badReason = rejected
+          || (!complete ? "incomplete_stream" : null)
+          || (callEvents.length && finishReason !== "stop" ? "unexpected_finish_reason" : null)
+
+        if (badReason) {
+          try {
+            console.error(`[marvis] bridge stream fail: ${badReason} (done=${sawDone} finish=${finishReason || "-"})`)
+          } catch { /* 无 console */ }
+          const code = badReason === "incomplete_stream" ? "bridge_incomplete_stream" : "tool_bridge_invalid"
+          write(`data: ${JSON.stringify({ error: { type: "upstream_error", code, message: `桥接校验失败（${badReason}），未交付任何 tool_calls；请重试` } })}\n\n`)
+          write("data: [DONE]\n\n")
+          controller.close()
+          return
+        }
+
         for (const ev of events) {
           if (ev.echo) {
             write(sse({ content: "（模型复述了内部提示词，已丢弃；请重试或换个说法）" }))
           } else if (ev.text) {
             write(sse({ content: ev.text }))
           } else if (Array.isArray(ev.calls) && ev.calls.length) {
-            if (!complete) continue // fail-closed：流不完整 → 整批不交付
             sawToolCalls = true
             write(sse({
               tool_calls: ev.calls.map((c) => ({
@@ -127,10 +160,6 @@ export function wrapBridgedStreamResponse(upstreamRes, fallbackModel, tools = []
               })),
             }))
           }
-        }
-        if (!complete) {
-          try { console.error(`[marvis] bridge stream incomplete: done=${sawDone} finish=${finishReason || "-"} → 不交付工具调用`) } catch { /* 无 console */ }
-          write(`data: ${JSON.stringify({ error: { type: "upstream_error", code: "bridge_incomplete_stream", message: "上游流提前结束，未交付工具调用；请重试" } })}\n\n`)
         }
         write(sse({}, sawToolCalls ? "tool_calls" : (finishReason || "stop")))
         write("data: [DONE]\n\n")

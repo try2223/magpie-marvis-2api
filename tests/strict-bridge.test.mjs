@@ -70,3 +70,43 @@ test("协议复述 → echo=true，不出调用", () => {
 test("validateBatch 直接调用：未知工具抛出", () => {
   assert.throws(() => validateBatch([{ name: "Nope", arguments: {} }], [mk("Read")]))
 })
+
+// ---- issue #56 复查补的边界 ----
+
+test("schema：pattern / minLength 不合法 → 拒绝", () => {
+  const tools = [{ type: "function", function: { name: "lookup", parameters: {
+    type: "object", properties: { id: { type: "string", minLength: 3, pattern: "^[A-Z]+$" } }, required: ["id"], additionalProperties: false } } }]
+  const bad = fence({ name: "lookup", arguments: { id: "x" } })
+  assert.equal(parseStrictBridge(bad, tools).calls.length, 0)
+  const ok = fence({ name: "lookup", arguments: { id: "ABC" } })
+  assert.equal(parseStrictBridge(ok, tools).calls.length, 1)
+})
+
+test("重复 JSON 键 → 拒绝", () => {
+  const tools = [mk("lookup", { id: { type: "string" } }, ["id"])]
+  const text = '```exec\n{"name":"lookup","arguments":{"id":"ABC","id":"DEF"}}\n```'
+  const r = parseStrictBridge(text, tools)
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.rejected, "duplicate_json_key")
+})
+
+test("tool_choice=required 但没有调用 → rejected", () => {
+  const r = parseStrictBridge("我先看看再做", [mk("Read")], { tool_choice: "required" })
+  assert.equal(r.calls.length, 0)
+  assert.equal(r.rejected, "tool_choice_required")
+})
+
+test("指定函数（tool_choice 锁死）但无调用 → rejected", () => {
+  const tools = [mk("Read")]
+  const r = parseStrictBridge("普通文本", tools, { tool_choice: { type: "function", function: { name: "Read" } } })
+  assert.equal(r.rejected, "tool_choice_required")
+})
+
+test("allow_preamble：说明文字 + 围栏 → 调用 + 正文", () => {
+  const tools = [mk("Read")]
+  const text = '我先看一下。\n' + fence({ name: "Read", arguments: { x: "a" } })
+  assert.equal(parseStrictBridge(text, tools).calls.length, 0, "默认严格")
+  const r = parseStrictBridge(text, tools, { allow_preamble: true })
+  assert.equal(r.calls.length, 1)
+  assert.match(r.rest, /先看一下/)
+})

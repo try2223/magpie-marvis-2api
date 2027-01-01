@@ -324,46 +324,64 @@ function newCallId() {
 
 
 export function applyBridgeCalls(json, tools = [], request = {}) {
-  if (!json || typeof json !== "object" || !Array.isArray(json.choices)) return 0
+  if (!json || typeof json !== "object" || !Array.isArray(json.choices)) return { count: 0, rejected: null }
   let count = 0
+  let rejected = null
   for (const choice of json.choices) {
     const msg = choice && choice.message
-    if (!msg || typeof msg !== "object" || typeof msg.content !== "string") continue
-    const { calls, rest, echo, rejected } = parseBridgedToolCalls(msg.content, tools, request)
-    if (!calls.length) {
-      if (echo || looksLikeProtocolEcho(msg.content)) {
+    if (!msg || typeof msg !== "object") continue
+    // 我们发的是文本桥接请求（已去掉 tools）：上游不该返回原生 tool_calls / function_call
+    if ((Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) || msg.function_call) {
+      rejected = "unexpected_native_tool_calls"
+      continue
+    }
+    if (typeof msg.content !== "string") continue
+    const r = parseBridgedToolCalls(msg.content, tools, request)
+    if (r.rejected) rejected = r.rejected
+    if (!r.calls.length) {
+      if (r.echo || looksLikeProtocolEcho(msg.content)) {
         msg.content = "（上一步的调用格式有误，已丢弃模型复述的协议文本；请重试）"
       }
       try {
         console.error("[marvis] bridge " + JSON.stringify({
           protocol_mode: "bridge",
-          protocol_validation: rejected ? "fail" : "none",
+          protocol_validation: r.rejected ? "fail" : "none",
           validated_tool_calls: 0,
-          rejected: rejected || null,
-          echo: Boolean(echo),
+          rejected: r.rejected || null,
+          echo: Boolean(r.echo),
           tool_execution_status: "unknown",
         }))
       } catch { /* 无 console */ }
       continue
     }
-    msg.tool_calls = calls.map((c) => ({
+    msg.tool_calls = r.calls.map((c) => ({
       id: newCallId(),
       type: "function",
       function: { name: c.name, arguments: JSON.stringify(c.arguments ?? {}) },
     }))
-    msg.content = rest || null
+    msg.content = r.rest || null
     choice.finish_reason = "tool_calls"
-    count += calls.length
+    count += r.calls.length
     try {
       console.error("[marvis] bridge " + JSON.stringify({
         protocol_mode: "bridge",
         protocol_validation: "pass",
-        validated_tool_calls: calls.length,
+        validated_tool_calls: r.calls.length,
         tool_execution_status: "unknown",
       }))
     } catch { /* 无 console */ }
   }
-  return count
+  return { count, rejected }
+}
+
+/** 桥接校验失败：明确的 422（不是 200 文本，免得客户端当作任务完成） */
+export function bridgeInvalidResponse(reason, wantsStream = false) {
+  const message = `工具调用校验失败（${reason}），未交付任何 tool_calls；请重试`
+  try { console.error("[marvis] bridge " + JSON.stringify({ protocol_mode: "bridge", protocol_validation: "fail", rejected: reason, tool_execution_status: "unknown" })) } catch { /* 无 console */ }
+  return new Response(JSON.stringify({ error: { type: "invalid_tool_call", code: "tool_bridge_invalid", message } }), {
+    status: 422,
+    headers: { "content-type": "application/json; charset=utf-8", "x-marvis-bridge-validation": "failed" },
+  })
 }
 
 /** 把非流式 chat.completion JSON 合成为 OpenAI SSE 流（客户端要流式时用） */
@@ -418,7 +436,8 @@ export async function wrapBridgedResponse(upstreamRes, wantsStream, fallbackMode
   let json = null
   try { json = await upstreamRes.clone().json() } catch { return upstreamRes }
   if (!json || typeof json !== "object" || Array.isArray(json)) return upstreamRes
-  applyBridgeCalls(json, tools, request)
+  const outcome = applyBridgeCalls(json, tools, request)
+  if (outcome.rejected) return bridgeInvalidResponse(outcome.rejected, wantsStream)
   if (!wantsStream) {
     return new Response(JSON.stringify(json), {
       status: 200,

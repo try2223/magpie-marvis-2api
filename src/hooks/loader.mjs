@@ -111,11 +111,13 @@ function hashText(text) {
 }
 
 /** 把原请求里与工具调用约束相关的字段带进桥接校验（tool_choice / parallel_tool_calls） */
-function bridgeRequestOf(originalJson) {
-  if (!originalJson || typeof originalJson !== "object") return {}
+function bridgeRequestOf(originalJson, allowPreamble = false) {
   const out = {}
-  if (originalJson.tool_choice !== undefined) out.tool_choice = originalJson.tool_choice
-  if (originalJson.parallel_tool_calls !== undefined) out.parallel_tool_calls = originalJson.parallel_tool_calls
+  if (originalJson && typeof originalJson === "object") {
+    if (originalJson.tool_choice !== undefined) out.tool_choice = originalJson.tool_choice
+    if (originalJson.parallel_tool_calls !== undefined) out.parallel_tool_calls = originalJson.parallel_tool_calls
+  }
+  if (allowPreamble === true) out.allow_preamble = true
   return out
 }
 
@@ -171,6 +173,8 @@ function firstLineOption(input) {
     // 0.5.14：上游 tools ≥3 就 403（issue #45）→ 打包成 [1 原生 + 1 别名]（默认开）
     // 0.5.16：上游对部分账号「只要带 tools 就 403」→ 去掉 tools 改文本桥接（默认开）
     toolsBridge: switched("tools_bridge", true),
+    // 0.5.20：允许 exec 代码块前先有一段说明文字（默认关；issue #61）
+    preamble: switched("bridge_preamble", false),
   }
 }
 
@@ -847,9 +851,11 @@ export function loaderHook(input, options = {}) {
         if (response.ok) {
           if (bridgedUpfront) {
             try {
-              const wrapped = await wrapBridgedResponse(response, clientWantsStream, String((requestJson && requestJson.model) || ""), originalTools || [], bridgeRequestOf(originalJson))
-              tierPreference = { mode: bridgedFirstMode, at: Date.now() }
-              try { console.error(`[marvis] 发送前工具文本桥接成功 fallback=tool_bridge_${bridgedFirstMode}`) } catch {}
+              const wrapped = await wrapBridgedResponse(response, clientWantsStream, String((requestJson && requestJson.model) || ""), originalTools || [], bridgeRequestOf(originalJson, firstLine.preamble === true))
+              if (wrapped && wrapped.ok) {
+                tierPreference = { mode: bridgedFirstMode, at: Date.now() }
+                try { console.error(`[marvis] 发送前工具文本桥接成功 fallback=tool_bridge_${bridgedFirstMode}`) } catch {}
+              }
               return finalizeResponse(wrapped)
             } catch { /* 解析失败就按原样返回 */ }
           }
@@ -939,9 +945,11 @@ export function loaderHook(input, options = {}) {
                 const r2 = await callUpstream(JSON.stringify(bridged))
                 if (r2.ok) {
                   try {
-                    const wrapped = await wrapBridgedResponse(r2, clientWantsStream, String(bridged.model || ""), originalTools || [], bridgeRequestOf(originalJson))
-                    tierPreference = { mode: tier.mode, at: Date.now() }
-                    try { console.error(`[marvis] 403 工具文本桥接重试成功 fallback=${tier.name}`) } catch {}
+                    const wrapped = await wrapBridgedResponse(r2, clientWantsStream, String(bridged.model || ""), originalTools || [], bridgeRequestOf(originalJson, firstLine.preamble === true))
+                    if (wrapped && wrapped.ok) {
+                      tierPreference = { mode: tier.mode, at: Date.now() }
+                      try { console.error(`[marvis] 403 工具文本桥接重试成功 fallback=${tier.name}`) } catch {}
+                    }
                     return finalizeResponse(wrapped)
                   } catch {
                     fallback = `${tier.name}_parse_failed`

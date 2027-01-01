@@ -1,3 +1,20 @@
+## 0.5.20 — 2027-01-02
+
+**修 #63 回归 + #61 假完成 + #56 复查边界**
+
+- **#63**：tool 历史判重改为「同一轮（同一条 assistant 消息）内唯一」——跨轮复用 call id（如 `call_text_1`）不再被误报 400
+- **#61**：校验失败不再当成普通文本以 `stop` 返回（客户端会显示「任务完成」但工具没执行）：
+  - 非流式返回 **422** `{"error":{"code":"tool_bridge_invalid",…}}`；流式发 `error` 事件 + `[DONE]`
+  - 新增开关 `bridge_preamble`（默认关）：打开后允许 exec 代码块前有一段说明文字（剥掉正文后仍精确校验工具名与参数）
+- **#56 复查**：
+  - JSON Schema 校验补齐常用关键字（pattern / minLength / maxLength / min/max / multipleOf / min/maxItems / uniqueItems / const / allOf·anyOf·oneOf·not / additionalProperties 为 schema）
+  - 拒绝重复 JSON 键（`duplicate_json_key`）
+  - `tool_choice=required` 或指定函数但没调用 → 判定失败
+  - SSE 帧严格化：损坏帧、上游 `error`、意外的原生 `tool_calls`、`finish_reason≠stop`、`[DONE]` 之后还有数据、finish 之后还有正文 → 整批不交付（`tool_bridge_invalid`）
+  - 非流式：上游返回原生 `tool_calls`/`function_call`（桥接路径不应出现）→ 422
+  - 请求预检补：废弃的 `function_call` 字段、`tool_choice` 形状、`n≠1`、`parallel_tool_calls` 非布尔、Responses API 带 tools（明确说不支持）
+- 桥接成功日志只在 2xx 时打，「桥接成功」不再覆盖 422
+
 ## 0.5.19 — 2027-01-01
 
 **协议预检、tool 历史状态机、流完整性（issue #56 后续）**

@@ -254,6 +254,21 @@ export const PLUGIN_OPTIONS = Object.freeze([
   }),
 
   Object.freeze({
+    key: "bridge_preamble",
+    label: "Allow a short note before a tool block",
+    labels: {
+      zh: "允许工具调用前先说明一句",
+      "zh-TW": "允許工具呼叫前先說明一句",
+    },
+    default: false,
+    placement: "top",
+    confirm: "默认关闭（严格）：整条回复只能是 exec 代码块，前面夹说明文字就不执行。打开后允许代码块前有一段说明文字——剥掉说明后仍按工具名精确匹配 + 参数 JSON Schema 严格校验；合不合法照旧，只是不再因为多一句话而整条作废。",
+    confirms: {
+      zh: "默认关闭。打开后允许 exec 代码块前有一段说明文字（剥掉后仍严格校验工具名与参数）。",
+    },
+  }),
+
+  Object.freeze({
     key: "qimei_fresh",
     label: "New QIMEI36 per request (fallback · not advised)",
     labels: {

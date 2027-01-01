@@ -155,14 +155,36 @@ test("wrapBridgedResponse：exec 围栏 → 标准 tool_calls（非流式）", a
   assert.match(msg.tool_calls[0].id, /^call_/)
 })
 
-test("wrapBridgedResponse：混合正文（含围栏）→ 不产出 tool_calls，正文保留", async () => {
+test("wrapBridgedResponse：混合正文（含围栏）→ 422 tool_bridge_invalid（不再伪装成正常文本）", async () => {
   const tools = [tool("Bash")]
   const upstream = jsonOk('好的\n```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```')
   const res = await wrapBridgedResponse(upstream, false, "m", tools)
+  assert.equal(res.status, 422)
   const json = await res.json()
-  assert.equal(json.choices[0].finish_reason, "stop")
-  assert.equal(json.choices[0].message.tool_calls, undefined)
-  assert.match(json.choices[0].message.content, /好的/)
+  assert.equal(json.error.code, "tool_bridge_invalid")
+  assert.match(json.error.message, /mixed_content_with_call/)
+})
+
+test("wrapBridgedResponse：开 allow_preamble 后，说明文字 + 围栏 → 正常产出调用", async () => {
+  const tools = [tool("Bash")]
+  const upstream = jsonOk('好的，我先看一下。\n```exec\n{"name":"Bash","arguments":{"x":"ls"}}\n```')
+  const res = await wrapBridgedResponse(upstream, false, "m", tools, { allow_preamble: true })
+  assert.equal(res.status, 200)
+  const json = await res.json()
+  assert.equal(json.choices[0].finish_reason, "tool_calls")
+  assert.equal(json.choices[0].message.tool_calls[0].function.name, "Bash")
+  assert.match(json.choices[0].message.content, /先看一下/)
+})
+
+test("wrapBridgedResponse：上游原样返回原生 tool_calls（不该出现）→ 422", async () => {
+  const tools = [tool("Bash")]
+  const upstream = new Response(JSON.stringify({
+    choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "fake", type: "function", function: { name: "unlisted_lookup", arguments: "{}" } }] }, finish_reason: "tool_calls" }],
+  }), { status: 200, headers: { "content-type": "application/json" } })
+  const res = await wrapBridgedResponse(upstream, false, "m", tools, { tool_choice: "none" })
+  assert.equal(res.status, 422)
+  const json = await res.json()
+  assert.match(json.error.message, /unexpected_native_tool_calls/)
 })
 
 test("wrapBridgedResponse：客户端要流式时合成 SSE（含 tool_calls 与 [DONE]）", async () => {
@@ -373,8 +395,8 @@ test("协议复述 → 不出调用，正文替换为提示", () => {
     "```",
   ].join("\n")
   const json = { choices: [{ message: { role: "assistant", content: echo }, finish_reason: "stop" }] }
-  const n = applyBridgeCalls(json, tools)
-  assert.equal(n, 0, "协议复述不产出调用")
+  const r = applyBridgeCalls(json, tools)
+  assert.equal(r.count, 0, "协议复述不产出调用")
   assert.match(json.choices[0].message.content, /已丢弃/)
 })
 
@@ -382,8 +404,8 @@ test("applyBridgeCalls：DSML / 未知工具 → 不出调用，正文保留", (
   const tools = [tool("shell_execute")]
   const leaked = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="minis_sessions_cli">\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
   const json = { choices: [{ message: { role: "assistant", content: leaked }, finish_reason: "stop" }] }
-  const n = applyBridgeCalls(json, tools)
-  assert.equal(n, 0)
+  const r = applyBridgeCalls(json, tools)
+  assert.equal(r.count, 0)
 })
 
 test("loader：客户端流式 + 带工具 → 上游 stream:true，回 SSE → 增量改写 tool_calls", async () => {

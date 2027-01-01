@@ -13,7 +13,8 @@ const collect = (events) => {
   const texts = events.filter((e) => e.text).map((e) => e.text).join("")
   const calls = events.filter((e) => e.calls).flatMap((e) => e.calls)
   const echo = events.some((e) => e.echo)
-  return { texts, calls, echo }
+  const rejected = (events.find((e) => e.rejected) || {}).rejected || null
+  return { texts, calls, echo, rejected }
 }
 
 test("严格：完整 exec 围栏在 finish 时才交付调用", () => {
@@ -48,19 +49,19 @@ test("一次回答两个调用（两个完整围栏）", () => {
   assert.equal(all.calls[1].name, "Read")
 })
 
-test("坏 JSON 的围栏 → 当普通文本（不吞）", () => {
+test("坏 JSON 的围栏 → rejected invalid_json（不产出调用，也不当正常文本）", () => {
   const rw = createBridgeStreamRewriter({ tools })
   const t = '```exec\n{not json}\n```'
   const all = collect([...rw.pushText(t), ...rw.finish()])
   assert.equal(all.calls.length, 0)
-  assert.match(all.texts, /not json/)
+  assert.equal(all.rejected, "invalid_json")
 })
 
-test("半截围栏（流里没闭合）→ 当文本，不产生调用", () => {
+test("半截围栏（流里没闭合）→ rejected", () => {
   const rw = createBridgeStreamRewriter({ tools })
   const all = collect([...rw.pushText('正文\n```exec\n{"name":"Bash"'), ...rw.finish()])
   assert.equal(all.calls.length, 0)
-  assert.match(all.texts, /```exec/)
+  assert.ok(all.rejected)
 })
 
 test("<tool_call> 标签不再被当调用（fail-closed）", () => {
@@ -131,4 +132,62 @@ test("[DONE] 没有结尾换行也算完整（上游常见形态）", async () =
   const text = await wrapBridgedStreamResponse(upstream, "m", tools).text()
   assert.match(text, /"tool_calls"/)
   assert.match(text, /"name":"Bash"/)
+})
+
+// ---- issue #56 复查：SSE 帧严格性 ----
+const sseOf = (frames, { done = true } = {}) => {
+  const enc = new TextEncoder()
+  const body = new ReadableStream({
+    start(c) {
+      for (const f of frames) c.enqueue(enc.encode(`data: ${typeof f === "string" ? f : JSON.stringify(f)}\n\n`))
+      if (done) c.enqueue(enc.encode("data: [DONE]\n\n"))
+      c.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
+}
+const okFrame = { choices: [{ index: 0, delta: { content: '```exec\n{"name":"Bash","arguments":{"command":"ls"}}\n```' }, finish_reason: null }] }
+const stopFrame = { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }
+
+test("损坏的 SSE 中间帧 → 整批拒绝，不进 tool_calls", async () => {
+  const text = await wrapBridgedStreamResponse(sseOf([okFrame, "{broken json", stopFrame]), "m", tools).text()
+  assert.ok(!/"tool_calls"/.test(text))
+  assert.match(text, /malformed_sse_frame/)
+})
+
+test("finish_reason=length → 不交付 tool_calls", async () => {
+  const lenFrame = { choices: [{ index: 0, delta: {}, finish_reason: "length" }] }
+  const text = await wrapBridgedStreamResponse(sseOf([okFrame, lenFrame]), "m", tools).text()
+  assert.ok(!/"tool_calls"/.test(text))
+  assert.match(text, /unexpected_finish_reason/)
+})
+
+test("上游流里冒出原生 tool_calls delta → 拒绝", async () => {
+  const bad = { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "x", type: "function", function: { name: "Bash", arguments: "{}" } }] }, finish_reason: null }] }
+  const text = await wrapBridgedStreamResponse(sseOf([okFrame, bad, stopFrame]), "m", tools).text()
+  assert.ok(!/"tool_calls"/.test(text))
+  assert.match(text, /unexpected_native_tool_calls/)
+})
+
+test("DONE 之后还有数据 → 拒绝", async () => {
+  const enc = new TextEncoder()
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode(`data: ${JSON.stringify(okFrame)}\n\n`))
+      c.enqueue(enc.encode(`data: ${JSON.stringify(stopFrame)}\n\n`))
+      c.enqueue(enc.encode("data: [DONE]\n\n"))
+      c.enqueue(enc.encode(`data: ${JSON.stringify(stopFrame)}\n\n`))
+      c.close()
+    },
+  })
+  const text = await wrapBridgedStreamResponse(new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }), "m", tools).text()
+  assert.ok(!/"tool_calls"/.test(text))
+  assert.match(text, /data_after_done/)
+})
+
+test("普通文本回复（无围栏）+ stop + DONE → 正常透传内容，无错误", async () => {
+  const t = { choices: [{ index: 0, delta: { content: "你好，这是普通回答。" }, finish_reason: null }] }
+  const text = await wrapBridgedStreamResponse(sseOf([t, stopFrame]), "m", tools).text()
+  assert.match(text, /你好，这是普通回答/)
+  assert.ok(!/"error"/.test(text))
 })
