@@ -47,6 +47,12 @@ jobs:
         run: |
           mkdir -p out/stats
           cd src
+          # 关键：先把 stats 分支上已有的 history.json 接过来，再跑脚本。
+          # 不接的话脚本读到的是空历史 → 每次只写「今天」一条 → 永远只有 1 天，
+          # 图凑不够 3 天，就一直停在「最近 12 个版本」的柱状图（每日增量表也只有一行）。
+          mkdir -p stats
+          if [ -f ../out/stats/history.json ]; then cp -f ../out/stats/history.json stats/history.json; fi
+          if [ -f ../out/stats/summary.json ]; then cp -f ../out/stats/summary.json stats/summary.json; fi
           GITHUB_REPOSITORY="${GITHUB_REPOSITORY}" python3 tools/stats_snapshot.py --no-readme --chart-out stats/chart.png
           cp -f stats/history.json stats/summary.json stats/README.md ../out/stats/
           [ -f stats/chart.png ] && cp -f stats/chart.png ../out/stats/ || echo "没有 chart.png，跳过"
