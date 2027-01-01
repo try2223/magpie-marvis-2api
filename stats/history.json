@@ -28,18 +28,24 @@
       "assets": 188,
       "checksums": 0,
       "date": "2027-01-01",
+      "forks": 11,
+      "open_issues": 5,
       "others": 0,
       "packages": 1234,
       "scripts": 58,
+      "stars": 69,
       "total": 1292
     }
   ],
   "latest": {
     "assets": 188,
     "checksums": 0,
+    "forks": 11,
+    "open_issues": 5,
     "others": 0,
     "packages": 1234,
     "scripts": 58,
+    "stars": 69,
     "total": 1292,
     "versions": {
       "v0.2.59": {
@@ -997,5 +1003,5 @@
       }
     }
   },
-  "updated": "2027-01-01T20:55:08Z"
+  "updated": "2027-01-01T21:38:05Z"
 }
