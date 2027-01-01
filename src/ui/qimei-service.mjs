@@ -21,6 +21,7 @@ import { BASE, DISPLAY_BY_SLOT, expectedServedModel, sameModelFamily, canonicalM
 import { businessHeaders, llmHeaders } from "../marvis/protocol.mjs"
 import { mintUskey } from "../marvis/local-uskey.mjs"
 import { nextResetAt } from "../hooks/usage.mjs"
+import { timingsPayload, setTimingLog } from "./timing.mjs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -37,7 +38,7 @@ async function walletOf(acct) {
       method: "POST",
       headers: businessHeaders(acct, { query: body, method: "POST" }),
       body,
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(20_000),
     })
     const text = await res.text()
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -759,6 +760,24 @@ async function handle(req, res) {
     } catch (e) {
       sendJson(res, 500, { ok: false, error: String(e?.message ?? e).slice(0, 200) })
     }
+    return
+  }
+
+  // 首字计时：环形缓存（页面展示）+ 日志开关（写不写 journal）
+  if (req.method === "GET" && path === "/api/timing") {
+    try {
+      sendJson(res, 200, timingsPayload())
+    } catch (e) {
+      sendJson(res, 500, { ok: false, error: String(e?.message ?? e).slice(0, 200) })
+    }
+    return
+  }
+
+  if (req.method === "POST" && path === "/api/timing") {
+    let body = {}
+    try { body = JSON.parse((await readBody(req)) || "{}") } catch { /* 空 body 就当关闭 */ }
+    const log = setTimingLog(body.log === true)
+    sendJson(res, 200, { ok: true, log })
     return
   }
 

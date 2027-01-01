@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { configDir } from "../marvis/fingerprint.mjs"
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, canonicalModelId, isUnavailableModel, SERVED_BY_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
 import { llmHeaders } from "../marvis/protocol.mjs"
+import { startTiming, markHeaders, markFirst, markDone } from "../ui/timing.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
@@ -42,6 +43,33 @@ function errorResponse(status, code, message, headers = {}) {
   return new Response(JSON.stringify({ error: { type: "upstream_error", code, message } }), {
     status,
     headers: { "content-type": "application/json", ...headers },
+  })
+}
+
+/**
+ * 给上游响应体套一层计时 tap：第一块到达时记 first，流结束时记 total。
+ * 不改内容、不缓冲——只是路过时看一眼时间戳（首字计时用）。
+ */
+function tapTiming(response, entry, t0) {
+  if (!entry) return response
+  const headers = new Headers(response.headers)
+  if (!response.body) {
+    markFirst(entry, performance.now() - t0)
+    markDone(entry, performance.now() - t0, `http_${response.status}`)
+    return response
+  }
+  let first = false
+  const tap = new TransformStream({
+    transform(chunk, ctrl) {
+      if (!first) { first = true; markFirst(entry, performance.now() - t0) }
+      ctrl.enqueue(chunk)
+    },
+    flush() { markDone(entry, performance.now() - t0, "ok") },
+  })
+  return new Response(response.body.pipeThrough(tap), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
   })
 }
 
@@ -130,6 +158,7 @@ export function loaderHook(input, options = {}) {
       apiKey: "placeholder",
       fetch: async (target, init) => {
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
+        const t0 = performance.now()  // 首字计时起点（含归一、造头、上游首字节）
 
         if (/\/images\/(?:generations|edits)\b/.test(url)) {
           return handleImageRequest(creds, init, url)
@@ -186,6 +215,14 @@ export function loaderHook(input, options = {}) {
           return errorResponse(503, "header_unavailable", `请求头构造失败：${err?.message ?? err}`)
         }
 
+        // 首字计时：造头耗时（OAuth 账号这里含现申请 qimei 的网络往返；NAS 账号通常 < 5ms）
+        const timing = startTiming({
+          model,
+          stream: requestJson ? requestJson.stream === true : false,
+          tools: Array.isArray(requestJson?.tools) ? requestJson.tools.length : 0,
+        })
+        markHeaders(timing, performance.now() - t0)
+
         // 合并头：我们的优先；宿主注入的 x-magpie-* 不带给上游
         const oursLower = new Set(Object.keys(headers).map((k) => k.toLowerCase()))
         const keep = (key) => !oursLower.has(String(key).toLowerCase()) && !String(key).toLowerCase().startsWith("x-magpie-")
@@ -210,11 +247,13 @@ export function loaderHook(input, options = {}) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
 
-        if (response.ok) return finalizeResponse(response)
+        if (response.ok) return finalizeResponse(tapTiming(response, timing, t0))
 
         // —— 错误分流（只读错误响应） ——
         let text = ""
         try { text = await response.clone().text() } catch { /* 读不出来就按状态码判 */ }
+        markFirst(timing, performance.now() - t0)
+        markDone(timing, performance.now() - t0, `http_${response.status}`)
 
         // 5104002（RPC 报错 = 这个槽位的后端没了）→ 换还活着的内部槽位重发一次（现签新头）
         if (!chatOk && response.status === 500 && /5104002/.test(text) && requestJson && typeof requestJson.model === "string") {

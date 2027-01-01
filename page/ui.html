@@ -28,8 +28,8 @@
   /* 手机：两列合并成单列，用 order 还原 ①→⑥ 顺序（不受 DOM 分组影响） */
   .flow { display: flex; flex-direction: column; }
   .col { display: contents; }
-  #accounts-sec { order: 1; } #sec-endpoint { order: 2; } #sec-login { order: 3; } #sec-qimei { order: 4; }
-  #sec-how { order: 5; } #served-sec { order: 6; } #sec-note { order: 7; }
+  #accounts-sec { order: 1; } #sec-endpoint { order: 2; } #sec-timing { order: 3; } #sec-login { order: 4; }
+  #sec-qimei { order: 5; } #sec-how { order: 6; } #served-sec { order: 7; } #sec-note { order: 8; }
   /* 桌面：左右两列各自流动（左 ①④⑥ / 右 ②③⑤），各列内部不会出现对齐留白 */
   @media (min-width: 1000px) {
     main { max-width: 1360px; padding: 26px 24px 40px; }
@@ -103,6 +103,10 @@
   .err { color: #dc2626; font-size: 12.5px; }
   .tag.warn { background: rgba(245,158,11,.18); color: #b45309; }
   .tag.cool { background: rgba(239,68,68,.13); color: #b91c1c; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.tbl th, table.tbl td { padding: 5px 6px; text-align: left; border-bottom: 1px solid rgba(148,163,184,.22); white-space: nowrap; }
+  table.tbl th { color: #64748b; font-weight: 600; font-size: 11.5px; }
+  table.tbl tr:last-child td { border-bottom: 0; }
   .acct-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
   button.mini { padding: 5px 11px; font-size: 12px; border-radius: 9px; box-shadow: none; }
   .stat-line { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: #7c8aa0; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -254,6 +258,26 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\get-official-qimei.ps1"</pre
   </section>
     </div>
     <div class="col">
+  <section id="sec-timing">
+    <div class="sec-head">
+      <div class="sec-title">首字计时（最近 40 次）</div>
+      <div class="sec-tools">
+        <label class="mini-chk"><input type="checkbox" id="timingLog"> 写 journal 日志</label>
+        <button id="timingRefresh" class="ghost mini">刷新</button>
+        <span class="hint" id="timingAt"></span>
+      </div>
+    </div>
+    <div class="glass card">
+      <div class="hint" style="margin:0 0 8px">
+        每次请求三项耗时：<b>造头</b>（含 OAuth 号现申请 qimei 的网络往返；NAS 方式登录接近 0）、
+        <b>首字</b>（上游第一块数据到达）、<b>总耗时</b>。慢在哪一眼就能看出来。<br>
+        日志默认不写；打开上面的开关（或设环境变量 <code>MARVIS_TIMING=1</code>）后每次请求会在 magpie 日志里打一行，
+        Linux 上看：<code>journalctl -u magpie -f | grep 计时</code>。
+      </div>
+      <div id="timing"></div>
+    </div>
+  </section>
+
   <section id="sec-login">
     <div class="sec-head"><div class="sec-title">登录 / 添加账号</div></div>
     <div class="glass card">
@@ -325,6 +349,7 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\get-official-qimei.ps1"</pre
       <div id="served"></div>
     </div>
   </section>
+
 
     </div>
   </div>
@@ -875,6 +900,35 @@ $("epRefresh").onclick = async () => {
   b.disabled = false
 }
 
+// ---- 首字计时（造头 / 首字 / 总耗时）----
+async function loadTiming() {
+  try {
+    const r = await fetch("api/timing", { cache: "no-store" })
+    const d = await r.json()
+    const box = $("timing")
+    const cb = $("timingLog")
+    if (cb) cb.checked = d.log === true
+    const at = $("timingAt")
+    if (at) at.textContent = d.entries && d.entries.length ? "共 " + d.entries.length + " 条" : ""
+    if (!box) return
+    if (!d.entries || !d.entries.length) {
+      box.innerHTML = '<div class="hint">还没有请求记录：随便发一条对话就有了。</div>'
+      return
+    }
+    const rows = d.entries.map((e) => {
+      const t = new Date(e.at).toLocaleTimeString()
+      const slow = e.firstMs !== null && e.firstMs >= 2000
+      const tag = e.totalMs === null ? 'tag off' : (slow ? 'tag warn' : 'tag on')
+      return '<tr><td>' + t + '</td><td>' + esc(e.model || "-") + '</td>' +
+        '<td>' + (e.hdrMs ?? "—") + '</td><td>' + (e.firstMs ?? "—") + '</td><td>' + (e.totalMs ?? "—") + '</td>' +
+        '<td>' + (e.stream ? "流式" : "非流式") + '</td><td>' + (e.tools || 0) + '</td>' +
+        '<td><span class="' + tag + '">' + esc(e.status || "") + '</span></td></tr>'
+    }).join("")
+    box.innerHTML = '<table class="tbl"><thead><tr><th>时间</th><th>模型</th><th>造头 ms</th><th>首字 ms</th>' +
+      '<th>总 ms</th><th>方式</th><th>工具数</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table>'
+  } catch { /* 页面照常用 */ }
+}
+
 async function loadAccounts() {
   if (loadingAccounts) return
   loadingAccounts = true
@@ -892,9 +946,25 @@ async function loadAccounts() {
   }
 }
 
+// 首字计时面板：日志开关 + 刷新（只绑一次）
+if ($("timingLog")) {
+  $("timingLog").onchange = async (ev) => {
+    try {
+      await fetch("api/timing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ log: ev.target.checked === true }),
+      })
+      await loadTiming()
+    } catch { /* 失败就保持原状 */ }
+  }
+}
+if ($("timingRefresh")) $("timingRefresh").onclick = () => loadTiming()
+
 loadQimei()
 loadAccounts()
 loadServed(false)
+loadTiming()
 
 // 自动刷新：页面开着时每 10 秒拉一次账号/额度/今日统计（quota 与 200/429 次数会变）
 // 自动刷新：**页面可见且停留在这一页**时每 1 秒刷一次（额度/请求次数来自本地 usage.jsonl，很快；

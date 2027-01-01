@@ -8,6 +8,10 @@
 //   它会拦下：缺 used、aside 带 amount/limit、时间不是 ISO —— 这五类写法不会抛错，
 //   只会让卡片显示「剩余额度未知」，而这个号在智能路由里等于不存在（HOOKS §三）。
 
+import { mkdirSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+
 import { usage as buildUsage, usageWindow } from "../quota.mjs"
 import { businessHeaders } from "../marvis/protocol.mjs"
 import { BASE } from "../context.mjs"
@@ -41,10 +45,9 @@ export function nextResetAt(now = new Date()) {
  * @param {unknown} err
  */
 function recordFailure(err) {
+  // 面板上只显示「读取令牌钱包失败」，原因打在 journal 里（journalctl -u magpie | grep 钱包）
+  try { console.error("[marvis] 读取令牌钱包失败：" + String(/** @type {any} */ (err)?.message ?? err)) } catch { /* 没有 console 就算 */ }
   try {
-    const { mkdirSync, writeFileSync } = require("node:fs")
-    const { homedir } = require("node:os")
-    const { join } = require("node:path")
     const dir = join(homedir(), ".cache", "magpie")
     mkdirSync(dir, { recursive: true })
     writeFileSync(
@@ -73,17 +76,28 @@ export function usageHook() {
     /** @type {any} */
     let wallet
     try {
-      const body = "{}"
-      const res = await fetch(WALLET_URL, {
-        method: "POST",
-        headers: businessHeaders(acct, { query: body, method: "POST" }),
-        body,
-        signal: AbortSignal.timeout(15_000),
-      })
-      const text = await res.text()
-      if (!res.ok) throw new Error(`HTTP ${res.status}：${text.slice(0, 200)}`)
-      wallet = JSON.parse(text)?.data
-      if (!wallet) throw new Error(`返回体没有 data：${text.slice(0, 200)}`)
+      const readWallet = async () => {
+        const body = "{}"
+        const res = await fetch(WALLET_URL, {
+          method: "POST",
+          headers: businessHeaders(acct, { query: body, method: "POST" }),
+          body,
+          signal: AbortSignal.timeout(20_000),
+        })
+        const text = await res.text()
+        if (!res.ok) throw new Error(`HTTP ${res.status}：${text.slice(0, 200)}`)
+        const data = JSON.parse(text)?.data
+        if (!data) throw new Error(`返回体没有 data：${text.slice(0, 200)}`)
+        return data
+      }
+      try {
+        wallet = await readWallet()
+      } catch (first) {
+        // 偶发超时 / 5xx：等 400ms 再试一次，仍失败才把错误交给面板
+        await new Promise((r) => setTimeout(r, 400))
+        wallet = await readWallet()
+        recordFailure(first)  // 第一次的现场留档，便于判断是偶发还是常态
+      }
     } catch (err) {
       recordFailure(err)
       // 读取失败不要把整次判死：返回空窗口 + error，magpie 会保留旧值
