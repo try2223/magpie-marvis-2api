@@ -13,20 +13,66 @@
       "total": 677
     },
     {
-      "assets": 137,
       "checksums": 0,
       "date": "2026-12-25",
-      "forks": 7,
-      "open_issues": 0,
       "others": 0,
-      "packages": 691,
-      "scripts": 20,
-      "stars": 53,
-      "total": 711
+      "packages": 721,
+      "scripts": 23,
+      "total": 744
     },
     {
-      "assets": 188,
       "checksums": 0,
+      "date": "2026-12-26",
+      "others": 0,
+      "packages": 837,
+      "scripts": 35,
+      "total": 872
+    },
+    {
+      "checksums": 0,
+      "date": "2026-12-27",
+      "others": 0,
+      "packages": 867,
+      "scripts": 37,
+      "total": 904
+    },
+    {
+      "checksums": 0,
+      "date": "2026-12-28",
+      "others": 0,
+      "packages": 963,
+      "scripts": 46,
+      "total": 1009
+    },
+    {
+      "checksums": 0,
+      "date": "2026-12-29",
+      "others": 0,
+      "packages": 1005,
+      "scripts": 48,
+      "total": 1053
+    },
+    {
+      "checksums": 0,
+      "date": "2026-12-30",
+      "others": 0,
+      "packages": 1057,
+      "scripts": 49,
+      "total": 1106
+    },
+    {
+      "checksums": 0,
+      "date": "2026-12-31",
+      "others": 0,
+      "packages": 1133,
+      "scripts": 51,
+      "total": 1184
+    },
+    {
+      "assets": 191,
+      "checksums": 0,
+      "clones": 1997,
+      "clones_unique": 662,
       "date": "2027-01-01",
       "forks": 11,
       "open_issues": 5,
@@ -34,11 +80,13 @@
       "packages": 1234,
       "scripts": 58,
       "stars": 69,
-      "total": 1292
+      "total": 1292,
+      "views": 3747,
+      "views_unique": 743
     }
   ],
   "latest": {
-    "assets": 188,
+    "assets": 191,
     "checksums": 0,
     "forks": 11,
     "open_issues": 5,
@@ -1000,8 +1048,20 @@
         "packages": 85,
         "scripts": 3,
         "total": 88
+      },
+      "v0.6.0": {
+        "assets": {
+          "get-official-qimei.ps1": 0,
+          "magpie-marvis-2api-0.6.0.tgz": 0,
+          "magpie-marvis-2api-0.6.0.zip": 0
+        },
+        "checksums": 0,
+        "others": 0,
+        "packages": 0,
+        "scripts": 0,
+        "total": 0
       }
     }
   },
-  "updated": "2027-01-01T21:38:05Z"
+  "updated": "2027-01-01T21:50:58Z"
 }
