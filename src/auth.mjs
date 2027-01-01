@@ -15,7 +15,7 @@ export function authHooks(input, options = {}) {
   return {
     provider: PROVIDER,
     icon: ICON,
-    maxConcurrency: 2,
+    maxConcurrency: 1,
     refreshLead: REFRESH_LEAD_MS,
     methods: methods(),
     // provider 卡片里的开关（magpie 渲染成 Off/On，用户在编辑器里点一下即生效）

@@ -28,8 +28,8 @@
   /* 手机：两列合并成单列，用 order 还原 ①→⑥ 顺序（不受 DOM 分组影响） */
   .flow { display: flex; flex-direction: column; }
   .col { display: contents; }
-  #accounts-sec { order: 1; } #sec-login { order: 2; } #sec-qimei { order: 3; }
-  #sec-how { order: 4; } #served-sec { order: 5; } #sec-note { order: 6; }
+  #accounts-sec { order: 1; } #sec-endpoint { order: 2; } #sec-login { order: 3; } #sec-qimei { order: 4; }
+  #sec-how { order: 5; } #served-sec { order: 6; } #sec-note { order: 7; }
   /* 桌面：左右两列各自流动（左 ①④⑥ / 右 ②③⑤），各列内部不会出现对齐留白 */
   @media (min-width: 1000px) {
     main { max-width: 1360px; padding: 26px 24px 40px; }
@@ -38,7 +38,12 @@
   }
   * { min-width: 0; }
   h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: .2px; font-weight: 700; }
-  .lead { font-size: 14px; color: #64748b; margin: 0 0 22px; }
+  .lead { font-size: 14px; color: #64748b; margin: 0 0 10px; }
+  .tgbar { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 22px; padding: 8px 14px; border-radius: 999px;
+    background: rgba(37,99,235,.10); border: 1.5px solid rgba(37,99,235,.28); color: #1d4ed8; font-weight: 600;
+    font-size: 13.5px; text-decoration: none; }
+  .tgbar:hover { background: rgba(37,99,235,.16); }
+  .tgbar .dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
 
   /* 磨砂玻璃卡片 */
   .glass {
@@ -180,18 +185,7 @@
 <main>
   <h1>Marvis</h1>
   <p class="lead">腾讯 Marvis 的账号、额度与设备 QIMEI36。</p>
-
-  <div class="glass card" id="tierCard" style="margin-bottom:14px">
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <span style="font-weight:600">当前 system 起步级别（探针判定）</span>
-      <span id="tierMode" class="tag" style="font-size:13px">—</span>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px">
-      <span style="font-weight:600">Tools 生效情况</span>
-      <span id="toolsMode" class="tag" style="font-size:13px">—</span>
-    </div>
-    <div id="tierMeta" class="muted" style="font-size:12px;margin-top:8px"></div>
-  </div>
+  <a class="tgbar" href="https://t.me/marvis2api" target="_blank" rel="noopener"><span class="dot"></span>Telegram 交流群 · t.me/marvis2api</a>
 
   <div class="flow">
     <div class="col">
@@ -199,6 +193,7 @@
     <div class="sec-head">
       <div class="sec-title">账号与余量</div>
       <span class="sec-sub" id="updated"></span>
+      <button id="epRefresh" class="ghost mini" title="重新检测每个账号的可用状态，并刷新额度">重新探测端点</button>
     </div>
     <div class="summary" id="summary">
       <div class="item"><b>—</b>个账号</div>
@@ -206,6 +201,25 @@
       <div class="item">总可用 <b>—</b></div>
     </div>
     <div class="accts" id="accounts"><div class="glass card muted">加载中…</div></div>
+  </section>
+
+  <section id="sec-endpoint">
+    <div class="sec-head"><div class="sec-title">NAS 方式登录 · 账号三档</div></div>
+    <div class="glass card">
+      <ul>
+        <li><b>NAS 方式登录（login Type 6）</b>：登录方式最上面那两条「QQ / 微信扫码登录（NAS 方式 · 推荐）」。
+          扫码确认后把浏览器地址栏那条 <code>oauth.html?nas_token=…</code> 整条贴回来即可。<br>
+          这种登录态<b>不用 QIMEI36、也没有 uskey</b>，到期前自动续。<br>
+          下面那几条 OAuth 登录（QQ/微信 浏览器授权、粘贴回调、从本机 Marvis 导入）是 login Type 1/2，照旧走 QIMEI36。</li>
+        <li><b>账号分三档</b>（自动检测，每 30 分钟一次；点「重新探测端点」立即重测并刷新额度）：
+          <ul>
+            <li><b>v1 chat（白号 · 绿色）</b>：全部功能可用，所有模型都能选，体验完整。</li>
+            <li><b>仅 v1 messages（半黑 · 黄色）</b>：还能用，但只能走备用通道，模型受限（会自动走备用通道）。</li>
+            <li><b>黑号（红色）</b>：用不了，只能换号。</li>
+          </ul>
+          插件会<b>按每档自动给请求分流</b>，不需要手动设置。</li>
+      </ul>
+    </div>
   </section>
 
   <section id="sec-how">
@@ -235,8 +249,7 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\get-official-qimei.ps1"</pre
           官方客户端那枚实测可以长期复用（换账号、换出口连打 10+ 次全 200）。</li>
         <li>留空（备用方案）：每个请求向 qimei 服务申请一枚新的，不用官方客户端；代价是每请求都要申请一次，太频繁可能被 qimei 服务限流。</li>
         <li>如果这枚 QIMEI36 也被风控（<code>4100404</code>）：重新用脚本取一枚，或换台机器取，再填到这里。</li>
-        <li>供应商卡片 → marvis 的插件开关「每请求新 QIMEI36（备用）」打开后，强制每请求新申请（忽略全局和账号单独的设置）。</li>
-      </ul>
+              </ul>
     </div>
   </section>
     </div>
@@ -260,11 +273,14 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\get-official-qimei.ps1"</pre
     <div class="sec-head"><div class="sec-title">全局 QIMEI36（设备指纹）</div></div>
     <div class="glass card">
       <div class="row" style="margin-bottom:10px">
+        <span class="hint"><b>ⓘ 只有 OAuth 登录（login Type 1 / 2）的账号用到 QIMEI36</b>；<b>NAS 方式登录（login Type 6）的账号请求里不带 QIMEI36、也没有 uskey，下面的设置对它不生效</b>。</span>
+      </div>
+      <div class="row" style="margin-bottom:10px">
         <span class="hint"><b>全局默认</b>：填了 → 没有单独设置的账号每个请求都用这一枚（推荐官方客户端那枚，长期可信）；留空 → 每请求新申请。想给某个账号单独设一枚：点上面账号卡片里的「设置 QIMEI36」</span>
       </div>
       <div class="warnbox">
         <b>⚠ 不推荐「每请求新 QIMEI36」</b>
-        留空、或打开插件开关「每请求新 QIMEI36（备用）」，每个请求都会向上游申请一枚新设备指纹。
+        留空时，每个请求都会向上游申请一枚新设备指纹。
         这种做法可能会触发上游风控（4100404），反复触发有被判定为异常行为、进而<strong>账号被封禁</strong>的风险。
         <span style="color:#9a3412">（未进行实测，请自行判断。）</span><br>
         推荐做法：用<strong>官方客户端那一枚</strong>（或用下面的脚本从本机客户端读出），按账号保存。
@@ -379,13 +395,17 @@ function renderNow(d) {
   if (q.saved) head = '全局：固定 ' + esc(q.saved) + ' <span class="tag fixed">已保存</span>'
   else head = '全局：未填 → 每个请求申请一枚新的 QIMEI36 <span class="tag fresh">备用方案</span>'
   let rows = ""
+  const isNas = (a) => String(a.loginType ?? "") === "6"
+  const oauthCount = accountsCache.filter((a) => !isNas(a)).length
   for (const a of accountsCache) {
     let v
-    if (a.qimei36Own) v = '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag fixed">单独设置</span>'
+    if (isNas(a)) v = '<span class="tag kind">NAS 方式登录 · 不用 QIMEI36（不生效）</span>'
+    else if (a.qimei36Own) v = '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag fixed">单独设置</span>'
     else if (a.qimei36) v = '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag kind">跟随全局</span>'
     else v = '未填 → 每请求申请一枚新的 <span class="tag fresh">备用</span>'
     rows += '<div class="now-row"><span>' + esc(a.name || a.key) + '</span><span>' + v + '</span></div>'
   }
+  if (accountsCache.length > 0 && oauthCount === 0) head += ' <span class="tag kind">当前账号都是 NAS 方式登录 · 全局 QIMEI36 不生效</span>' 
   now.innerHTML = '<b>当前生效：</b><div style="margin-top:4px">' + head + '</div>' + (rows ? '<div class="now-list">' + rows + '</div>' : '')
 }
 
@@ -430,40 +450,6 @@ $("clear").onclick = async () => {
   $("save").onclick()
 }
 
-// 当前生效的兜底等级
-const TIER_TEXT = {
-  keep: "① 原 system",
-  official: "② 官方模板前缀 + 原文",
-  user: "③ 原 system 折 user",
-};
-async function loadTier() {
-  try {
-    const r = await fetch("api/tier")
-    const d = await r.json()
-    const t = d && d.tier
-    const modeEl = document.getElementById("tierMode")
-    const toolsEl = document.getElementById("toolsMode")
-    const metaEl = document.getElementById("tierMeta")
-    if (!t || !t.mode || !t.decidedAt) {
-      if (modeEl) modeEl.textContent = "尚未判定"
-    } else {
-      if (modeEl) modeEl.textContent = TIER_TEXT[t.mode] || t.mode
-    }
-    if (toolsEl) {
-      toolsEl.textContent = d && d.toolsBridge === false ? "① 原 tools" : "② Tools 折成文本"
-    }
-    if (metaEl && t && t.mode) {
-      const left = t.expiresInMs > 0 ? Math.round(t.expiresInMs / 60000) + " 分钟后重探" : "下一请求探针判定"
-      metaEl.textContent =
-        "判定时间 " + (t.decidedAt ? new Date(t.decidedAt).toLocaleTimeString() : "—") +
-        " · " + left +
-        (t.lastProbeAgoMs >= 0 ? " · 上次探针 " + Math.round(t.lastProbeAgoMs / 60000) + " 分钟前" : "")
-    }
-  } catch { /* 页面照常用 */ }
-}
-loadTier()
-setInterval(loadTier, 30000)
-
 // 一键从本机官方 Marvis 客户端读 qimei36（服务端扫 %APPDATA%\Tencent\Marvis）
 $("fromOfficial").onclick = async () => {
   say("正在扫描本机 Marvis 客户端数据…")
@@ -495,6 +481,7 @@ $("fromOfficial").onclick = async () => {
 function loginLabel(t) {
   if (t === "QC" || t === "1") return "QQ"
   if (t === "WX" || t === "2") return "微信"
+  if (String(t) === "6") return "login Type 6"
   return t || ""
 }
 
@@ -557,18 +544,28 @@ function renderAccounts(d) {
       (st.risk ? '<span style="color:#b91c1c">风控 ' + Number(st.risk) + '</span>' : '') +
       (st.other ? '<span>其它失败 ' + Number(st.other) + '</span>' : '') +
       '</div>'
-    const qline = '<div class="qline"><span>QIMEI36：</span>' +
-      (a.qimei36Own
-        ? '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag fixed">单独设置</span>'
-        : (a.qimei36
-          ? '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag kind">跟随全局</span>'
-          : '<span>未设（每请求新申请）</span>')) +
-      '<button class="ghost mini" data-qimei-btn="1">设置 QIMEI36</button></div>'
+    const isNas = String(a.loginType ?? "") === "6"
+    const qline = isNas
+      ? '<div class="qline"><span>QIMEI36：</span><span class="tag kind">NAS 方式登录 · 不用 QIMEI36（此项不生效）</span></div>'
+      : '<div class="qline"><span>QIMEI36：</span>' +
+        (a.qimei36Own
+          ? '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag fixed">单独设置</span>'
+          : (a.qimei36
+            ? '<span class="qval">' + esc(a.qimei36) + '</span> <span class="tag kind">跟随全局</span>'
+            : '<span>未设（每请求新申请）</span>')) +
+        '<button class="ghost mini" data-qimei-btn="1">设置 QIMEI36</button></div>'
     return '<div class="glass acct" data-user="' + esc(a.name || a.key) + '" data-openid="' + esc(a.openid || "") + '">' +
       '<div class="acct-top">' +
         '<span class="acct-name">' + esc(a.name || a.key) + '</span>' +
         (a.enabled ? '<span class="tag on">已启用</span>' : '<span class="tag off">未启用</span>') +
         (loginLabel(a.loginType) ? '<span class="tag kind">' + loginLabel(a.loginType) + '</span>' : '') +
+        (a.endpoint === "chat"
+          ? '<span class="tag on" title="全部功能可用，所有模型都能选">v1 chat（白号）</span>'
+          : (a.endpoint === "messages"
+            ? '<span class="tag warn" title="还能用：走备用通道，模型受限">仅 v1 messages（半黑）</span>'
+            : (a.endpoint === "blocked"
+              ? '<span class="tag cool" title="用不了，换号">黑号（不可用）</span>'
+              : '<span class="tag off" title="还没检测到">检测中…</span>'))) +
         (expStr ? '<span class="tag ' + (expStr.warn ? 'warn' : 'kind') + '">' + expStr.text + '</span>' : '') +
         '<span class="acct-actions"><button class="ghost mini" data-toggle="' + (a.enabled ? 'off' : 'on') + '">' + (a.enabled ? '停用' : '启用') + '</button></span>' +
       '</div>' + quota + statLine + qline + '</div>'
@@ -868,6 +865,16 @@ $("tgCopy").onclick = () => { copyTg() }
 
 let servedAcctAt = null
 let loadingAccounts = false
+$("epRefresh").onclick = async () => {
+  const b = $("epRefresh")
+  b.disabled = true
+  try {
+    await fetch("api/accounts?refresh=1", { cache: "no-store" })
+    await loadAccounts()
+  } catch { /* 页面照常用 */ }
+  b.disabled = false
+}
+
 async function loadAccounts() {
   if (loadingAccounts) return
   loadingAccounts = true

@@ -27,7 +27,7 @@ test("真实槽位名 / 未知 ID 原样返回", () => {
 test("loader 确实调用了归一函数（改回不调用会 400）", () => {
   const source = readFileSync(new URL("../src/hooks/loader.mjs", import.meta.url), "utf8")
   assert.match(source, /canonicalModelId/)
-  assert.match(source, /json\.model = canonical/)
+  assert.match(source, /\.model = canonical/)
 })
 
 test("main-auto 自 2026-12-17 起是独立槽位，不再归一到主通道", () => {

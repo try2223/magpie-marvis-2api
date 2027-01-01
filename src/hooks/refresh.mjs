@@ -24,6 +24,7 @@ import { BASE, REFRESH_PATH } from "../context.mjs"
 import { businessHeaders } from "../marvis/protocol.mjs"
 import { fetchUserProfile, accountLabel } from "../marvis/profile.mjs"
 import { expiresAtOf, ttlFor } from "../marvis/expiry.mjs"
+import { refreshNasToken } from "../marvis/nas.mjs"
 
 const lock = createRefreshLock()
 
@@ -60,6 +61,22 @@ export function refreshHook() {
     const auth = typeof authOrGetter === "function" ? await authOrGetter() : authOrGetter
     const meta = auth?.metadata ?? {}
     const refreshToken = String(auth?.refresh ?? "")
+
+    // ── NAS 登录态（loginType=6）：token 2 小时、refresh 字段为空 ──
+    // 续期走 POST /v3/marvis_refresh_token（Marvis-Auth-Type: nas），返回同一 access_token 只延长有效期。
+    const currentAccess = String(auth?.access ?? auth?.key ?? "")
+    if (String(meta.loginType ?? "") === "6" || (!refreshToken && currentAccess.startsWith("mv_"))) {
+      const key = String(meta.openid ?? auth?.uid ?? currentAccess.slice(0, 16))
+      return lock.run(key, async () => {
+        const { accessToken, expiresAt } = await refreshNasToken({
+          openid: String(meta.openid ?? ""),
+          guid: String(meta.guid ?? ""),
+          accessToken: currentAccess,
+        })
+        return { access: accessToken, expires: expiresAt, metadata: { ...meta } }
+      })
+    }
+
     if (!refreshToken) return {}
 
     // 锁键带上 refresh_token：同一 openid 重新登录/换过 token 之后，不能复用旧 token 那次 in-flight 的结果

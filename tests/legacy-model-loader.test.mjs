@@ -21,7 +21,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { loaderHook, DEFAULT_MODEL } from "../src/hooks/loader.mjs"
+import { loaderHook } from "../src/hooks/loader.mjs"
+import { DEFAULT_MODEL } from "../src/context.mjs"
 import { DISPLAY_BY_SLOT, MODEL_ALIASES, UNAVAILABLE_MODEL_IDS } from "../src/context.mjs"
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
@@ -261,7 +262,7 @@ test("上游 5104002 RPC 500 原样透出（不全局映射成 404）", async ()
   try {
     const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    assert.equal(s.calls.length, 1)
+    assert.equal(s.calls.length, 4, "原模型 + 三个活槽回退各一次")
     assert.equal(res.status, 500, "5104002 是 RPC 故障，不能当模型失效")
     assert.equal((await res.json()).code, 5104002)
   } finally {

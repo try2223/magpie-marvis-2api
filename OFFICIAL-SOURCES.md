@@ -44,7 +44,7 @@
 
 | # | 官方锚点 | 官方讲什么 | 本仓库对应 | 增量 |
 |---|---|---|---|---|
-| 4 | [`#provider` 供应商与模型](https://usemagpie.ai/docs/zh/plugins#provider) | `config.provider[id]`、models 字段、`limit` / `cost` / `variants` | [HOOKS 十一](./HOOKS.md)、[src/models.mjs](./src/models.mjs) | **补充**：`free` 不能从 `rate === 0` 反推（实测 51 条 `rate=0` 里 38 条仍吃套餐额度） |
+| 4 | [`#provider` 供应商与模型](https://usemagpie.ai/docs/zh/plugins#provider) | `config.provider[id]`、models 字段、`limit` / `cost` / `variants` | [HOOKS 十一](./HOOKS.md)、`src/models.mjs` | **补充**：`free` 不能从 `rate === 0` 反推（实测 51 条 `rate=0` 里 38 条仍吃套餐额度） |
 | 5 | [`#searches` 自己能联网搜索的上游](https://usemagpie.ai/docs/zh/plugins#searches) | provider 级 `searches: true`；模型级 `searches: true` | [HOOKS 十一之三](./HOOKS.md) | 官方已覆盖；本仓库补「不写 = 能力关掉，且不报错」 |
 | 6 | [`#decide` 决策 API（System One）](https://usemagpie.ai/docs/zh/plugins#decide) | `decide: true` + 模型 `decides: true`、`/systemone` 请求形状 | [HOOKS 十一之三](./HOOKS.md) | 官方已覆盖 |
 | 7 | [`#apis` 模型使用的 API](https://usemagpie.ai/docs/zh/plugins#apis) | 五种 AI SDK 包 → 协议、baseURL 优先级、`model` 用哪个 id | [HOOKS 十一](./HOOKS.md) | **补充**：插件供图的判据（`DrawsID` + `ImagesAPI` + `@ai-sdk/openai-compatible`），来自 Go 实现而非文档 |
@@ -60,7 +60,7 @@
 
 | # | 官方锚点 | 官方讲什么 | 本仓库对应 | 增量 |
 |---|---|---|---|---|
-| 10 | [`#requests` 请求](https://usemagpie.ai/docs/zh/plugins#requests) | loader 返回什么、请求头顺序、`fetch` 拿到的 `init`、流式转发 | [HOOKS 七～八](./HOOKS.md)、[src/chat.mjs](./src/chat.mjs) | **补充**：不要在 `fetch` 里读流（常见坑 5）；流式要补 `include_usage` |
+| 10 | [`#requests` 请求](https://usemagpie.ai/docs/zh/plugins#requests) | loader 返回什么、请求头顺序、`fetch` 拿到的 `init`、流式转发 | [HOOKS 七～八](./HOOKS.md)、`src/chat.mjs` | **补充**：不要在 `fetch` 里读流（常见坑 5）；流式要补 `include_usage` |
 | 11 | [`#signin-state` 登录状态](https://usemagpie.ai/docs/zh/plugins#signin-state) | 401 默认打标记、`X-Magpie-Sign-In` 三个值、`signIn: "expired"` | [HOOKS 十](./HOOKS.md) | **补充**：模型级错误返回 **404** 不是 401 —— 401 会打死整个账号（常见坑 2） |
 
 ### 5. 用量与签到
@@ -74,14 +74,14 @@
 
 | # | 官方锚点 | 官方讲什么 | 本仓库对应 | 增量 |
 |---|---|---|---|---|
-| 14 | [`#input` 插件能拿到什么](https://usemagpie.ai/docs/zh/plugins#input) | `client.auth.set` / `.remove`、`client.app.log`、`client.config.get`，其余返回 `undefined` | [HOOKS 五](./HOOKS.md)、[src/store.mjs](./src/store.mjs) | **补充**：按账号落盘的文件名规则（坑 16） |
+| 14 | [`#input` 插件能拿到什么](https://usemagpie.ai/docs/zh/plugins#input) | `client.auth.set` / `.remove`、`client.app.log`、`client.config.get`，其余返回 `undefined` | [HOOKS 五](./HOOKS.md)、`src/store.mjs` | **补充**：按账号落盘的文件名规则（坑 16） |
 | 15 | [`#ids` 供应商的 id](https://usemagpie.ai/docs/zh/plugins#ids) | 内置订阅的 id 表、`<id>-plugin` 的接管规则 | [MULTI-PROVIDER](./MULTI-PROVIDER.md) | **补充**：一个包两个供应商时，`auth` 里不能存站点字段（五条铁律） |
 
 ### 7. 测试与发布
 
 | # | 官方锚点 | 官方讲什么 | 本仓库对应 | 增量 |
 |---|---|---|---|---|
-| 16 | [`#test` 测试](https://usemagpie.ai/docs/zh/plugins#test) | 沙箱 HOME 的一套命令：`m plugin add` / `plugin` / `login` / `provider test` / `quota` / `logout`；`bun test`；`_internal`；`bun scripts/check.mjs`；`scripts/try.sh` | [CHECKLIST A](./CHECKLIST.md)、[tests/semantics.test.mjs](./tests/semantics.test.mjs) | **补充**：check.mjs 里「发布合规」那一层（许可逐字 MIT、registry-entry 一致、icon 大小、无真 JWT、无硬编码本机路径）—— 官方和社区脚本都不查 |
+| 16 | [`#test` 测试](https://usemagpie.ai/docs/zh/plugins#test) | 沙箱 HOME 的一套命令：`m plugin add` / `plugin` / `login` / `provider test` / `quota` / `logout`；`bun test`；`_internal`；`bun scripts/check.mjs`；`scripts/try.sh` | [CHECKLIST A](./CHECKLIST.md)、`tests/semantics.test.mjs` | **补充**：check.mjs 里「发布合规」那一层（许可逐字 MIT、registry-entry 一致、icon 大小、无真 JWT、无硬编码本机路径）—— 官方和社区脚本都不查 |
 | 17 | [`#publish` 发布与上架](https://usemagpie.ai/docs/zh/plugins#publish) | npm 包名 / keywords / README / `registry.json` 推荐位 / `MAGPIE_PLUGIN_MARKET` / GitHub topic `magpie-plugin` / 社区仓库命名 | [UPDATING](./UPDATING.md)、README 的九段结构 | **补充**：只能推功能分支，PR 全绿合并后才发布；同版本重打包会命中 bun 缓存 |
 
 ### 8. 官方文档的其余锚点（本仓库不涉及，但要知道它们存在）

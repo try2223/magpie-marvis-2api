@@ -5,7 +5,7 @@
     "marvis"
   ],
   "summary": {
-    "en": "17 models — DeepSeek V4.1 Flash, DeepSeek V4 Pro, DeepSeek V4 Flash, Hy4 / Hy4 flash, HY-Vision 2.0 instruct, 5 auto routes and more — behind Tencent Marvis, called straight through its model gateway with your QQ / WeChat sign-in — no API key to paste.",
-    "zh": "把腾讯 Marvis 背后的 17 个模型（DeepSeek V4.1 Flash、DeepSeek V4 Pro、DeepSeek V4 Flash、Hy4 / Hy4 flash、HY-Vision 2.0 instruct、5 个 auto 路由等）接进 magpie，用你的 QQ / 微信登录态直连它的模型网关，不用粘贴 key。"
+    "en": "17 models — DeepSeek V4.1 Flash, DeepSeek V4 Flash, Hy4 / Hy4 flash, HY-Vision 2.0 instruct, Venus Vision, Kimi K2.5, Hunyuan 2.0, 5 auto routes, marvis-image (text-to-image) and more — behind Tencent Marvis, called straight through its model gateway with QQ / WeChat sign-in (NAS 方式 login Type 6 needs no qimei; OAuth login Type 1/2 also supported) — no API key to paste.",
+    "zh": "把腾讯 Marvis 背后的 17 个模型（DeepSeek V4.1 Flash、DeepSeek V4 Flash、Hy4 / Hy4 flash、HY-Vision 2.0 instruct、Venus Vision、Kimi K2.5、Hunyuan 2.0、5 个 auto 路由、marvis-image 文生图等）接进 magpie，用 QQ / 微信登录态直连它的模型网关（NAS 方式登录 login Type 6 不用 qimei；也支持 OAuth 登录 login Type 1/2），不用粘贴 key。"
   }
 }

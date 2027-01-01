@@ -142,7 +142,7 @@ test("loader 将远程图片归一后再发聊天请求，并移除旧 content-l
     assert.equal(response.status, 200)
     assert.equal(calls.length, 2)
     assert.equal(calls[0].url, PUBLIC_IP_URL)
-    assert.equal(calls[1].url, CHAT_URL)
+    assert.equal(calls[1].url, CHAT_URL.replace("/chat/completions", "/messages"), "chat/completions 改打 /v1/messages")
     const sent = JSON.parse(calls[1].init.body)
     assert.equal(sent.model, "deepseek-v4.1-flash-external")
     assert.equal(sent.messages[0].content[0].image_url.url, DATA_URI)

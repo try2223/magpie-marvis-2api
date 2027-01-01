@@ -43,14 +43,6 @@ export function localUskey() {
 }
 
 /**
- * `localUskey()` 的别名，保留旧名字方便迁移。
- * @returns {string}
- */
-export function syntheticUskey() {
-  return localUskey()
-}
-
-/**
  * 设备 qimei36 —— 只在 pairOf() 拿不到时被调用：返回空串（不发该字段）。
  * 设备值一律来自 pairOf() 的算法生成路径。
  * @returns {string}

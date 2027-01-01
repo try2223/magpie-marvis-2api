@@ -68,63 +68,6 @@ export function looksLikeIdentifier(v) {
 }
 
 /**
- * 从「当前账号」接口的响应里挑一个给人看的名字。
- *
- * @param {object|null} info 接口返回的用户对象
- * @param {object} [o]
- * @param {string[]} [o.mobile] 手机号字段名（按优先级）
- * @param {string[]} [o.email]  邮箱字段名（按优先级）
- * @param {string[]} [o.id]     id 字段名（最后兜底）
- * @param {RegExp} [o.strip]   不打码时要去掉的前缀（默认去掉 `+86 `）
- * @param {boolean} [o.mask]   手机号是否打码，默认 `true`（规矩 ②）
- * @param {boolean} [o.allowId] 允许 `id` 兜底里像内部 ID 的值，默认 `false`（规矩 ④）
- */
-export function accountLabelOf(info, o = {}) {
-  if (!info || typeof info !== "object") return ""
-  const mobileKeys = o.mobile ?? ["maskedMobile", "mobile", "phone", "phoneNumber"]
-  const emailKeys = o.email ?? ["email", "desensitizedEmail", "mail"]
-  const idKeys = o.id ?? ["userId", "username", "name", "accountId"]
-  const strip = o.strip ?? /^\+?86\s*/
-  const mask = o.mask ?? true
-  const allowId = o.allowId ?? false
-
-  for (const k of mobileKeys) {
-    const v = String(info[k] ?? "").trim()
-    if (!v) continue
-    if (mask) {
-      const masked = maskPhone(v)
-      // 不是 11 位手机号 → 跳过这个字段（**不能**退回原值，否则短号会原样上卡片）
-      if (masked) return masked
-      continue
-    }
-    return v.replace(strip, "")
-  }
-  for (const k of emailKeys) {
-    const v = String(info[k] ?? "").trim()
-    if (v) return v
-  }
-  for (const k of idKeys) {
-    const v = String(info[k] ?? "").trim()
-    if (v && (allowId || !looksLikeIdentifier(v))) return v
-  }
-  return ""
-}
-
-/**
- * 包一层：调接口取账号名，失败就 `log` 一句并返回空串。
- * 让 callback 里只写一行 `accountId: await resolveAccountLabel(fetchUserInfo, cred, log)`。
- */
-export async function resolveAccountLabel(fetchUserInfo, credential, log = () => {}, o = {}) {
-  try {
-    const info = await fetchUserInfo(credential)
-    return accountLabelOf(info, o)
-  } catch (e) {
-    log(`拿不到账号信息，卡片将显示供应商名：${e?.message ?? e}`)
-    return ""
-  }
-}
-
-/**
  * 登录成功时该交给宿主的那两个字段：`accountId` 是人看的名字，`uid` 是身份（规矩 ③ + ④）。
  *
  * ```js

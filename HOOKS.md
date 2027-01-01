@@ -437,7 +437,7 @@ key），但 **magpie 自己从不传账号键**：
 | 形态 | 形状 | 弹窗口？ | 前提 | 实测结论 |
 |---|---|---|---|---|
 | **A 浏览器 OAuth** | `{ url, method: "auto", callback }`，callback 里等 loopback 回来 | **会** | 无 | 最通用；厂商的登录页、滑块、验证码都交给厂商自己 |
-| **B 本机客户端导入** | `{ url, opened: true, method: "auto" }` + callback 里读客户端文件 | **不会** | 用户已装并登录过官方客户端 | 最省事；见 [`src/desktop-import.mjs`](./src/desktop-import.mjs)（DPAPI + AES-GCM） |
+| **B 本机客户端导入** | `{ url, opened: true, method: "auto" }` + callback 里读客户端文件 | **不会** | 用户已装并登录过官方客户端 | 最省事；见 `src/desktop-import.mjs`（DPAPI + AES-GCM） |
 | **C 内置验证码（headless）** | 后台起 headless 浏览器走登录页，`method: "code"` 让用户只填验证码 | **不会** | 本机有 Chromium 内核浏览器 | **不建议默认提供**：滑块/风控/限流都要自己扛，实测同一出口 IP 连续发码会被静默拦下（页面停在发送页、不报错） |
 
 **选择顺序**：B（如果有客户端）→ A（默认）→ C（只在 B 不可用且厂商没风控时）。

@@ -18,7 +18,6 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { execFileSync } from "node:child_process"
 import { fixedQimei36, readSavedQimei36, writeSavedQimei36, readAccountQimei36, writeAccountQimei36, configDir, freshDevicePair } from "../marvis/fingerprint.mjs"
 import { BASE, DISPLAY_BY_SLOT, expectedServedModel, sameModelFamily, canonicalModelId } from "../context.mjs"
-import { OFFICIAL_SYSTEM_FALLBACK } from "../marvis/official-system.mjs"
 import { businessHeaders, llmHeaders } from "../marvis/protocol.mjs"
 import { mintUskey } from "../marvis/local-uskey.mjs"
 import { nextResetAt } from "../hooks/usage.mjs"
@@ -285,6 +284,76 @@ async function walletOfCached(acct) {
 }
 
 
+// ── 账号端点探测（白号 / 黑号）─────────────────────────────────────
+// 白号能用 /v1/chat/completions（所有模型都行）；黑号被 4100406 拦，只放行 /v1/messages
+// （只剩 main-auto 等内部槽位）。每 30 分钟给每个账号打一个最小 chat/completions 请求，
+// 结果落 marvis-endpoint.json —— loader 按它决定走哪个端点，页面也在账号卡片上显示。
+const ENDPOINT_TTL_MS = 30 * 60 * 1000
+let endpointProbing = null
+
+const endpointFile = () => join(configDir(), "marvis-endpoint.json")
+
+function readEndpointMap() {
+  const d = readJsonSafe(endpointFile())
+  return d && typeof d === "object" && !Array.isArray(d) ? d : {}
+}
+
+function writeEndpointMap(map) {
+  try { writeFileSync(endpointFile(), JSON.stringify(map, null, 2)) } catch { /* 写不进去就算了 */ }
+}
+
+/** 打一发最小请求，只回状态码（0 = 网络/构造失败） */
+async function probeCall(acct, path, model) {
+  const hex = Math.random().toString(16).slice(2, 18)
+  let headers
+  try {
+    headers = await llmHeaders(acct, { scene: "agent_chat", agentTag: "main", conversationId: "conv_" + hex, responseId: "resp_" + hex, model })
+  } catch { return 0 }
+  const body = JSON.stringify({ model, messages: [{ role: "user", content: "只回复:ok" }], max_tokens: 8, stream: false })
+  try {
+    const r = await fetch(`${BASE}${path}`, { method: "POST", headers, body, signal: AbortSignal.timeout(20_000) })
+    await r.text().catch(() => "")
+    return r.status
+  } catch { return 0 }
+}
+
+// 分级探测：① /v1/chat/completions 200 = 白号；② 不通 → /v1/messages（活着的内部槽位）
+// 200 = 半黑（还能用）；② 也不通 = 黑号（blocked）。
+const PROBE_MESSAGE_SLOTS = ["main-auto", "observation-compress-model", "qwen-memory-compression-int8"]
+
+async function probeEndpointFor(acct) {
+  const chat = await probeCall(acct, "/v1/chat/completions", "deepseek-v4.1-flash-external")
+  if (chat === 200) return { endpoint: "chat", status: 200, chatStatus: 200 }
+  for (const m of PROBE_MESSAGE_SLOTS) {
+    const st = await probeCall(acct, "/v1/messages", m)
+    if (st === 200) return { endpoint: "messages", status: 200, chatStatus: chat, slot: m }
+  }
+  return { endpoint: "blocked", status: chat, chatStatus: chat }
+}
+
+/** 读当前缓存；把过期/没有的账号丢给后台探（不阻塞本次响应） */
+function ensureEndpointProbes(accts, { refresh = false } = {}) {
+  const map = readEndpointMap()
+  const now = Date.now()
+  if (refresh) for (const a of accts || []) delete map[a.openid]
+  const stale = (accts || []).filter((a) => {
+    const rec = map[a.openid]
+    return !rec || !rec.at || now - Date.parse(rec.at) > ENDPOINT_TTL_MS
+  })
+  if (stale.length && !endpointProbing) {
+    endpointProbing = (async () => {
+      for (const a of stale) {
+        const r = await probeEndpointFor(a)
+        const m = readEndpointMap()
+        m[a.openid] = { ...r, at: new Date().toISOString() }
+        writeEndpointMap(m)
+        await new Promise((s) => setTimeout(s, 600))
+      }
+    })().catch(() => {}).finally(() => { endpointProbing = null })
+  }
+  return map
+}
+
 // ── 后端模型（实测）────────────────────────────────────────────────
 // 每 6 小时（或页面点刷新时）用一枚最小请求问上游「这个槽位实际落在哪个模型」，
 // 结果缓存进 marvis-served.json 并在页面显示。原来靠 systemd timer 改源码 + 重启 magpie，
@@ -316,22 +385,25 @@ async function probeOneSlot(acct, slot) {
   const hex = Math.random().toString(16).slice(2, 18)
   const meta = { scene: "agent_chat", agentTag: "main", conversationId: "conv_" + hex, responseId: "resp_" + hex, model }
   const headers = await llmHeaders(acct, meta)
-  const ext = JSON.parse(headers["Ual-Access-MarvisExt"])
-  const bus = `marvisAgentTag=main&marvisConversationID=${meta.conversationId}&marvisResponseID=${meta.responseId}&marvisScene=agent_chat&model=${model}&nonce=${ext.nonce}&originOpenID=${acct.openid}`
-  const fixed = fixedQimei36(acct.openid)
-  if (fixed) {
-    ext.qimei36 = fixed
-    ext.uskey = mintUskey(fixed, bus)
-  } else {
-    const fresh = await freshDevicePair(bus)
-    ext.qimei36 = fresh.qimei36
-    ext.uskey = fresh.uskey
+  // loginType=6（NAS）用 NAS 头即可，MarvisExt 只有 5 个字段、没有 nonce/uskey/qimei，不用也不能再签 uskey
+  if (String(acct.loginType ?? "1") !== "6") {
+    const ext = JSON.parse(headers["Ual-Access-MarvisExt"])
+    const bus = `marvisAgentTag=main&marvisConversationID=${meta.conversationId}&marvisResponseID=${meta.responseId}&marvisScene=agent_chat&model=${model}&nonce=${ext.nonce}&originOpenID=${acct.openid}`
+    const fixed = fixedQimei36(acct.openid)
+    if (fixed) {
+      ext.qimei36 = fixed
+      ext.uskey = mintUskey(fixed, bus)
+    } else {
+      const fresh = await freshDevicePair(bus)
+      ext.qimei36 = fresh.qimei36
+      ext.uskey = fresh.uskey
+    }
+    headers["Ual-Access-MarvisExt"] = JSON.stringify(ext)
   }
-  headers["Ual-Access-MarvisExt"] = JSON.stringify(ext)
   const r = await fetch(`${BASE}/v1/chat/completions`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ model, messages: [{ role: "system", content: OFFICIAL_SYSTEM_FALLBACK }, { role: "user", content: "只回复:ok" }], max_tokens: 8, stream: false }),
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "只回复:ok" }], max_tokens: 8, stream: false }),
     signal: AbortSignal.timeout(45_000),
   })
   const text = await r.text()
@@ -438,7 +510,8 @@ function servedPayload(refresh, all, account) {
 }
 
 /** 账号列表 + 额度（magpie 的 plugin-auth.json / logins.json + 上游钱包） */
-async function accountsPayload() {
+async function accountsPayload({ refresh = false } = {}) {
+  if (refresh) walletCache.clear()  // 「重新探测端点」顺带刷新额度
   const auth = readJsonSafe(join(configDir(), "plugin-auth.json")) || {}
   const logins = readJsonSafe(join(configDir(), "logins.json")) || []
   /** @type {Map<string, boolean>} */
@@ -460,6 +533,7 @@ async function accountsPayload() {
     }
   }
   const out = []
+  const probeAccts = []
   for (const [key, v] of Object.entries(auth)) {
     if (!key.startsWith("marvis")) continue
     const meta = (v && v.metadata) || {}
@@ -470,6 +544,7 @@ async function accountsPayload() {
       guid: String(meta.guid ?? ""),
       loginType: String(meta.loginType ?? "1"),
     }
+    probeAccts.push(acct)
     const name = String(v?.accountId ?? meta.nickname ?? key)
     const expires = Number(v?.expires) || 0
     out.push({
@@ -486,6 +561,13 @@ async function accountsPayload() {
       usage: await walletOfCached(acct),
       stats: statsToday(name),
     })
+  }
+  // 端点探测（白号 chat / 黑号 messages）：过期就后台重探，本次先用缓存
+  const epMap = ensureEndpointProbes(probeAccts, { refresh })
+  for (const a of out) {
+    const rec = epMap[a.openid] || {}
+    a.endpoint = rec.endpoint || "unknown"
+    a.endpointAt = rec.at || ""
   }
   // 按 magpie 供应商页里的账号顺序排（logins.json 的 order）；没有 order 的排最后
   out.sort((a, b) => {
@@ -537,23 +619,6 @@ function readBody(req, limit = 4096) {
   })
 }
 
-/** 读 tools_bridge 开关当前值（60 秒缓存；读不到按默认开） */
-let toolsBridgeCache = { at: 0, on: true }
-function readToolsBridgeOption() {
-  const now = Date.now()
-  if (now - toolsBridgeCache.at < 60000) return toolsBridgeCache.on
-  const exe = process.env.MAGPIE_EXE
-  if (!exe) return toolsBridgeCache.on
-  for (const target of pluginOptionTargets()) {
-    try {
-      const out = execFileSync(exe, ["plugin", "options", target], { timeout: 15000, encoding: "utf8", env: process.env })
-      const line = String(out).split("\n").find((l) => l.trim().startsWith("tools_bridge"))
-      if (line) { toolsBridgeCache = { at: now, on: /\bon\b/.test(line) }; break }
-    } catch { /* 这个名字不对就试下一个 */ }
-  }
-  return toolsBridgeCache.on
-}
-
 async function handle(req, res) {
   const url = String(req.url || "/")
   const path = url.split("?")[0]
@@ -568,16 +633,6 @@ async function handle(req, res) {
     const html = pageHtml()
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...CORS })
     res.end(html)
-    return
-  }
-
-  if (req.method === "GET" && path === "/api/tier") {
-    let st = null
-    try {
-      const mod = await import("../hooks/loader.mjs")
-      st = typeof mod.getTierStatus === "function" ? mod.getTierStatus() : null
-    } catch { st = null }
-    sendJson(res, 200, { ok: true, tier: st, toolsBridge: readToolsBridgeOption() })
     return
   }
 
@@ -709,7 +764,8 @@ async function handle(req, res) {
 
   if (req.method === "GET" && path === "/api/accounts") {
     try {
-      sendJson(res, 200, await accountsPayload())
+      const refresh = /(?:^|[?&])refresh=1(?:&|$)/.test(url)
+      sendJson(res, 200, await accountsPayload({ refresh }))
     } catch (e) {
       sendJson(res, 500, { ok: false, error: String(e?.message ?? e).slice(0, 200) })
     }
@@ -765,6 +821,46 @@ export function planUpgradeRouting(marker, provider) {
   return { act: "stamp" }
 }
 
+/**
+ * 0.6.0 一次性清理：老版本（0.5.x 及以前）留下的账号都是 OAuth 登录态（loginType 1/2），
+ * 升级上来会继承。现在推荐「NAS 方式登录」（loginType 6，不用 qimei/uskey），
+ * 所以首次启动 0.6.0 时把这些老账号清掉，让用户用 NAS 方式重新登录。
+ * 用 marker 文件保证只做一次（新装也一样写标记）。
+ * loginType=6（已经用 NAS 方式登录的）保留。
+ */
+export function clearLegacyAccountsOnce() {
+  const dir = configDir()
+  const marker = join(dir, "marvis-legacy-accounts-cleared.json")
+  if (existsSync(marker)) return { done: true, removed: 0 }
+  const authFile = join(dir, "plugin-auth.json")
+  const loginsFile = join(dir, "logins.json")
+  let removed = 0
+  const auth = readJsonSafe(authFile)
+  if (auth && typeof auth === "object") {
+    const keys = Object.keys(auth).filter((k) => {
+      if (!k.startsWith("marvis")) return false
+      const lt = String((auth[k] && auth[k].metadata && auth[k].metadata.loginType) ?? "1")
+      return lt !== "6"
+    })
+    if (keys.length) {
+      for (const k of keys) delete auth[k]
+      try { writeFileSync(authFile, JSON.stringify(auth, null, 2)) } catch { /* 写不进去下次再试 */ }
+      const logins = readJsonSafe(loginsFile)
+      if (Array.isArray(logins)) {
+        const dead = new Set(keys)
+        const next = logins.filter((e) => !(e && dead.has(String(e.home || ""))))
+        if (next.length !== logins.length) {
+          try { writeFileSync(loginsFile, JSON.stringify(next, null, 2)) } catch { /* 下次再试 */ }
+        }
+      }
+      removed = keys.length
+      try { console.error(`[marvis] 0.6.0 首次启动：已清除旧版遗留的 ${removed} 个账号（OAuth 登录态）——请用「NAS 方式」重新登录`) } catch { /* 无 console */ }
+    }
+  }
+  try { writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), removed })) } catch { /* */ }
+  return { done: true, removed }
+}
+
 function applySessionDefaults() {
   if (sessionDefaultsApplied || process.env.NODE_TEST_CONTEXT) return
   sessionDefaultsApplied = true
@@ -784,26 +880,6 @@ function applySessionDefaults() {
     try { execFileSync(exe, args, { timeout: 20000, stdio: "ignore", env: process.env }); return true } catch { return false }
   }
   const nap = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } catch { /* 不支持就跳过 */ } }
-  /** 0.5.12 起：不管老配置里 system_to_user 存过什么，装上就强制写成 true。
-   *  0.5.13 再强制一次（旧标记不算，用 0.5.13 自己的标记）；之后用户手动关掉不再覆盖。 */
-  const forceFoldOnce = () => {
-    const readM = () => { try { return JSON.parse(readFileSync(marker, "utf8")) } catch { return {} } }
-    const m0 = readM()
-    if (m0.systemToUserOn017 === true) return
-    // 2027-01-01：语义改为「403 最后一级兜底」，system 平时原样发送。全开 + 逐级降级，无需人工干预。
-    let ok = false
-    for (const target of pluginOptionTargets()) {
-      if (set(["plugin", "options", target, '{"system_to_user":true}'])) { ok = true; break }
-    }
-    if (!ok) {
-      try { console.error("[marvis] 开启 system_to_user 兜底未写入成功，下次启动再试") } catch { /* 无 console */ }
-      return
-    }
-    try {
-      writeFileSync(marker, JSON.stringify({ ...readM(), systemToUserOn017: true, at: new Date().toISOString() }))
-      console.log("[marvis] 已开启 system→user 最后一级兜底（平时 system 原样发送）")
-    } catch { /* 写标记失败：下次会再设一次，不致命 */ }
-  }
   try {
     if (existsSync(marker)) {
       // 老装（0.5.9 及更早）：默认是 rotate，升级时补一次 order，只做一次。
@@ -811,7 +887,7 @@ function applySessionDefaults() {
         try { return JSON.parse(readFileSync(marker, "utf8")) } catch { return {} }
       }
       const plan = planUpgradeRouting(readMarker(), readP())
-      if (plan.act === "skip") { forceFoldOnce(); return }
+      if (plan.act === "skip") return
       if (plan.act === "migrate") {
         let ok = false
         for (let i = 0; i < 5 && !ok; i += 1) {
@@ -836,7 +912,6 @@ function applySessionDefaults() {
           migratedToOrder: true,
         }))
       } catch { /* 标记写不进去：下次启动会重新判断一次，不致命 */ }
-      forceFoldOnce()
       return
     }
     if (!readP()) return
@@ -856,7 +931,6 @@ function applySessionDefaults() {
     if (p && p.routing === "order" && p.maxRPM) {
       writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), routing: "order", maxRPM: p.maxRPM }))
       try { console.log("[marvis] 首次运行：已设置固定优先第一个可用账号 + 每账号每分钟 " + p.maxRPM + " 次（会话数不限制，可在面板自行调整）") } catch { /* 无 console */ }
-      forceFoldOnce()
     } else {
       try { console.error("[marvis] 默认设置未完成（routing=" + (p && p.routing) + " maxRPM=" + (p && p.maxRPM) + "），下次启动再试") } catch { /* 无 console */ }
     }
@@ -903,7 +977,10 @@ export function startQimeiService(opts = {}) {
   })
   listen()
   g.__marvisQimeiService = srv
-  setTimeout(() => { try { applySessionDefaults() } catch { /* 默认设置失败不影响服务 */ } }, 3000).unref?.()
+  setTimeout(() => {
+    try { clearLegacyAccountsOnce() } catch { /* 清理失败不影响服务 */ }
+    try { applySessionDefaults() } catch { /* 默认设置失败不影响服务 */ }
+  }, 3000).unref?.()
   // 每 6 小时后台自动探一次（服务起来了就一直在跑）；定时器 unref，不影响进程退出
   try {
     const t = setInterval(() => {

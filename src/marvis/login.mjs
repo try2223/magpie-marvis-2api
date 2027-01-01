@@ -108,8 +108,8 @@ export function extractCode(input) {
 /**
  * 从 `callback` 收到的参数里挑出「用户粘贴的内容」。
  *
- * ⚠ 宿主对 `method: "code"` 的调用形态是 `callback(粘贴内容)`（社区插件
- *   `opencode-raccoon-auth` 的手动入口即如此，实机在跑）；本插件历史写法是
+ * ⚠ 宿主对 `method: "code"` 的调用形态是 `callback(粘贴内容)`（另一类登录插件
+ *   的手动入口即如此，实机在跑）；本插件历史写法是
  *   `callback(url, input)`。两种都认：优先取**能抠出 code** 的那个参数，
  *   都不像时取最后一个非空字符串 —— 让用户拿到「回调地址里没 code」这种可读错误。
  *

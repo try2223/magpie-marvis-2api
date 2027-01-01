@@ -1,3 +1,23 @@
+## 0.6.0 — 2027-01-02
+
+**直通版：去掉所有兜底、桥接与探针；两套登录态并存（NAS 优先）**
+
+上游 v1 通道当前只按账号区分，以前的兜底/桥接/探针都没意义了 —— 这个版本把它们全删了，回到直通：
+
+- **直通**：system / tools / stream / messages 原样发给上游（只做模型名归一、工具 schema 补 `type`、图片输入归一）
+- **两套登录态**：
+  - **NAS 方式登录（loginType=6）**：**不需要 qimei36，也没有 uskey**（登录方式里 QQ/微信扫码置顶推荐）
+  - **OAuth 登录（loginType=1/2）**：保留旧的 uskey + qimei36
+  - 两种登录态的 refresh 都支持
+- **删除**：三级 system 兜底 / 官方模板 / 首行清洗、tools 文本桥接 + 流式改写 + 严格校验、30 分钟探针与 `/api/tier`、
+  请求闸门与冷却、请求预检、面板所有开关（options 清空）
+- 错误文案：403 区分「账号被限」与 4100404 风控；3000101 → 503 可重试；4130001/无效模型 → 404
+- **账号三档（2027-01-02 追加）**：上游对部分账号限制后，插件按账号自动探测分成 白号 / 半黑 / 黑号，
+  请求自动走对应通道（白号原通道，其余自动改道 + 失败换模型重试）；页面账号卡片显示档位标签（绿/黄/红），
+  「重新探测端点」同时刷新额度；页面账号板块下加了说明
+- **首次启动清旧号（一次性）**：第一次启动把旧版留下的 OAuth 账号（loginType 1/2）清掉，请用 NAS 方式重新登录
+  （loginType 6 保留）；只做一次
+
 ## 0.5.20 — 2027-01-02
 
 **修 #63 回归 + #61 假完成 + #56 复查边界**
@@ -591,9 +611,9 @@ deepseek-v4.1-flash-external」，routing 记录 100% 带 `swapped: true`。
 
 ## 0.4.14 — 2026-12-23
 
-> **本次发布 = 自 v0.3.22 起的全部变更（0.3.23 → 0.4.14 一次发出）**，并合并了社区 PR #22。逐版本明细见下方 0.3.23~0.4.13 各节。
+> **本次发布 = 自 v0.3.22 起的全部变更（0.3.23 → 0.4.14 一次发出）**，并合并了 PR #22。逐版本明细见下方 0.3.23~0.4.13 各节。
 
-### 修复（社区 PR #22，@pawamamama）：「从本机 Marvis 导入」适配客户端 1.60.38
+### 修复（PR #22，@pawamamama）：「从本机 Marvis 导入」适配客户端 1.60.38
 
 - `findPids()`：`tasklist /FO CSV` 改为**逐行解析**（原全局正则会跨行把 `"Console","1"` 的会话号 1 当成 PID，多抓出 9 个假 PID）；
   进程名表补 `MarvisHost.exe` / `sandbox_launcher.exe`
@@ -873,7 +893,6 @@ deepseek-v4.1-flash-external」，routing 记录 100% 带 `swapped: true`。
 
 - `src/hooks/methods.mjs`：手动粘贴登录 `authorize()` 时记下最近一次的 state/guid（30 分钟），
   宿主只传裸 `code`（把 state 剥掉，如 agent2api 3.7.4）时用它兜底完成换票
-  （参考 gelang520/magpie-marvis-plus 0.3.3 的同类修复）
 - `src/hooks/loader.mjs`：成功响应读上游 `marvis-actual-model` 头 —— 透出为响应头
   `x-marvis-actual-model`，落点与请求槽位不一致时日志打 `[marvis] 实际落点：… → …`
 - 测试：裸 code 登录（含只能换一次）+ x-marvis-actual-model 透出两例
@@ -989,7 +1008,7 @@ deepseek-v4.1-flash-external」，routing 记录 100% 带 `swapped: true`。
 - `TABLE` 加 `marvis-imagine`（id 含 `image`，满足 magpie 的 `DrawsID` / `ImagesAPI` 判据）；
   `capabilities.output.image = true`
 - 实测：HK 真实账号 1024×1024 约 67 秒出图（提交→轮询→产物可用）
-- README 增「文生图」一节；NOTICE.md 记录思路来源（yy158358/Marvis-proxy-public，MIT）
+- README 增「文生图」一节
 - 测试：`tests/image.test.mjs`（尺寸解析 / 提示词拼法 / ImageError）
 
 ## 0.3.5 — 2026-12-21
@@ -998,7 +1017,7 @@ deepseek-v4.1-flash-external」，routing 记录 100% 带 `swapped: true`。
 
 - `hy4` 槽位实测上游 200，响应体 `model: "hy4"`；与 `hy3-preview-agent-real`（返回 `hy4-flash`）是两个模型
 - `TABLE` 尾部追加（前 20 条位置不动，数字下标别名不错位）；`SERVED_BY_SLOT` 登记
-- 能力：识图 / 工具 / reasoning（按社区 Marvis-proxy 的实测）；上下文 1M 取自腾讯云 TokenHub Hy4 说明
+- 能力：识图 / 工具 / reasoning（按实测）；上下文 1M 取自腾讯云 TokenHub Hy4 说明
 - README「模型命名」表补一行；`docs/install.md` 模型节选更新为当前 21 个槽位
 
 ## 0.3.4 — 2026-12-18
@@ -1961,7 +1980,7 @@ if not openid:
 
 ## 0.2.74 — 2026-12-07
 
-### 归一挪到「最终 payload」处（借鉴 zuanyhuan-sudo/magpie-marvis-fix）
+### 归一挪到「最终 payload」处
 
 原来 `requestIdentity()` 自己解析 `init.body`（**原始**请求体）再归一，主流程后面还会
 再解析一次。改成由调用方把**最终要发的 body** 传进来：

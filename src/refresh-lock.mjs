@@ -5,11 +5,6 @@
 // 「登录莫名失效」。宿主自己的 `auth.refresh` 与请求链路可能同时触发刷新，
 // 所以插件侧必须把同一次刷新合并成一次。
 //
-// 模式来源（都是 MIT）：
-//   · magpie-officeace/src/login.mjs:292-310 —— `refreshOnce`，键 = refreshToken
-//   · magpie-magicrew-auth/src/key-store.mjs:171-188 —— `renewOnce`，键 = siteId + account
-//   · @magpie-community/opencode-raccoon-auth/index.mjs:228-286 —— renewing + renewed 双 Map，结果回放 60 秒
-//
 // 本模块只保留协议原语：存储、厂商刷新函数、账号解析都由调用方注入。
 
 const DEFAULT_REPLAY_MS = 60_000

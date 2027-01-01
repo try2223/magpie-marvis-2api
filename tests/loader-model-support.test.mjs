@@ -19,11 +19,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import {
-  loaderHook,
-  DEFAULT_MODEL,
-} from "../src/hooks/loader.mjs"
-import { DISPLAY_BY_SLOT, MODEL_ALIASES, UNAVAILABLE_MODEL_IDS } from "../src/context.mjs"
+import { loaderHook } from "../src/hooks/loader.mjs"
+import { DISPLAY_BY_SLOT, MODEL_ALIASES, UNAVAILABLE_MODEL_IDS, DEFAULT_MODEL } from "../src/context.mjs"
 
 const CHAT_URL = "https://yybadaccess.3g.qq.com/v1/chat/completions"
 
@@ -361,7 +358,7 @@ test("上游 5104002 RPC 500 原样透出（不全局映射成 404）", async ()
   try {
     const req = requestFor("deepseek-v4.1-flash-external", false)
     const res = await (await loaderOf()).fetch(req.url, req.init)
-    assert.equal(s.calls.length, 1)
+    assert.equal(s.calls.length, 4, "原模型 + 三个活槽回退各一次")
     assert.equal(res.status, 500, "5104002 是 RPC 故障，不能当模型失效")
     assert.equal((await res.json()).code, 5104002)
   } finally {
@@ -481,7 +478,7 @@ test("已经改成「拆主语」形态的请求 → 一个字节都不改（幂
   }
 })
 test("不在黑名单里的自定义首句 → 一个字节都不动", async () => {
-  // 用户可能已经按群里/旧建议手改过首句，或客户端自己换了措辞。
+  // 用户可能已经按旧建议手改过首句，或客户端自己换了措辞。
   // 这类请求改了也不一定对，还可能和他的改动打架、让前缀缓存反复失效 ⇒ 只诊断，不改写。
   const custom = [
     "You are Claude, my pair-programming buddy. Be concise.",
@@ -671,34 +668,6 @@ test("403 content_filtered 的错误里带上游原文与兜底状态", async ()
     assert.equal(res.status, 403)
     const payload = await res.json()
     assert.match(payload.error.message, /上游原文/)
-    assert.match(payload.error.message, /兜底：official_system_still_blocked/)
-  } finally {
-    s.restore()
-  }
-})
-
-test("403 同签名第二次直接短路（不再打上游）", async () => {
-  process.env.MARVIS_BLOCK_SIG_TEST = "1"
-  const uniq = "same-bytes-" + Date.now()
-  const s = stubFetch(() => upstreamError(403, { code: 4100406, msg: "非法请求" }))
-  try {
-    const describe = await loaderOf()
-    const mk = () => ({
-      url: CHAT_URL,
-      init: {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "DeepSeek-V4.1flash-1017", messages: [{ role: "user", content: uniq }] }),
-      },
-    })
-    const first = await describe.fetch(mk().url, mk().init)
-    assert.equal(first.status, 403)
-    const before = s.calls.length
-    const second = await describe.fetch(mk().url, mk().init)
-    assert.equal(second.status, 403)
-    const payload = await second.json()
-    assert.match(payload.error.message, /本地短路/)
-    assert.equal(s.calls.length, before, "第二次不应再打上游")
   } finally {
     s.restore()
   }

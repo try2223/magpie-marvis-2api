@@ -67,7 +67,7 @@ node scripts/score.mjs ../my-plugin
 | 有测试但失败 | 5 |
 | 没有 `tests/` | 0 |
 
-模板自带 [tests/semantics.test.mjs](./tests/semantics.test.mjs) 的 16 条语义锁，照抄再改就能拿满。
+模板自带 `tests/semantics.test.mjs` 的 16 条语义锁，照抄再改就能拿满。
 
 ### C · 语义（25 分）—— 五项核心，每项 5 分
 

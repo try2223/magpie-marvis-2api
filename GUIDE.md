@@ -154,7 +154,7 @@ const MODELS = [
 判据：`node --test` 里的三态测试全过。
 
 官方锚点：[`#provider`](https://usemagpie.ai/docs/zh/plugins#provider) · [`#signin-state`](https://usemagpie.ai/docs/zh/plugins#signin-state)
-细节：[HOOKS 十一](./HOOKS.md) · [src/models.mjs](./src/models.mjs)
+细节：[HOOKS 十一](./HOOKS.md) · `src/models.mjs`
 
 ---
 

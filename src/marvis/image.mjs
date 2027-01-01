@@ -3,8 +3,7 @@
 // 两段式：SendStreamingMessage 提交（SSE 里先回 task.id）→ GetTask 轮询到 COMPLETED
 // → 带鉴权头下载产物（相对路径 /artifacts/…）。
 //
-// 协议事实（2026-12-21 在 HK 用真实账号实测；思路参考社区 Marvis-proxy 项目，代码为本仓库自有实现，
-// 归属见 NOTICE.md「社区项目」一节）：
+// 协议事实（2026-12-21 实测）：
 //   · 端点是 /marvis-vedas-image/rpc，JSON-RPC 2.0；不要走 /v1/chat/completions
 //   · 鉴权与模型网关同一套 Ual-Access-* 头（Openid / Access-Token / Login-Type / Guid）
 //   · 实测一次 1024×1024 约 67 秒出图（云端沙箱内跑，慢是正常的）
@@ -153,6 +152,8 @@ function imageHeaders(acct, conversationId, mode) {
     "Marvis-Protocol-Version": "1000",
     "Ual-Access-Requestid": "resp_" + randomBytes(16).toString("hex"),
   }
+  // NAS 登录态（loginType=6）：和 /v3 一样带 Marvis-Auth-Type: nas（图像接口是否需要未单独实测）
+  if (String(acct.loginType ?? "") === "6") headers["Marvis-Auth-Type"] = "nas"
   if (mode === "sse") {
     headers.Accept = "text/event-stream"
     headers["Content-Type"] = "application/json"

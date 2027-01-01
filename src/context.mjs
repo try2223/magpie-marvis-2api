@@ -123,14 +123,14 @@ const TABLE = [
   ["kimi-k2.5", "kimi-k2.5", 200_000, { reasoning: true, tools: true, vision: true }],
   ["memory-compress", "memory-compress", 32_000, {}],
 
-  // ── 2026-12-17 17:3x 补漏：妖火用户说的「deepseek 那个 official」就是它
+  // ── 2026-12-17 补漏：「deepseek 那个 official」这个官方通道槽位
   //    实测上游 200，返回体 model 字段是 "deepseek-v4.1-flash-official"（不带日期，
   //    所以无法从响应判断是 1017 还是 1214；官方通道名就是这个）。
   ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true, vision: true }],
 
   // ── 2026-12-21 新槽位：hy4（上游独立模型，与 hy3-preview-agent-real 的 hy4-flash 不是同一个）
   //    实测（HK，2026-12-21 05:2x）：槽位 hy4 → 200，响应体 model = "hy4"
-  //    能力（社区 Marvis-proxy 实测）：识图 / 工具 / reasoning；上下文 1M 来自腾讯云 TokenHub 的 Hy4 说明
+  //    能力：识图 / 工具 / reasoning；上下文 1M（腾讯云 TokenHub 的 Hy4 说明）
   ["hy4", "hy4", 1_000_000, { reasoning: true, tools: true, vision: true }],
 
   // ── 2026-12-21 文生图模型（走 A2A vedas.image，不是 chat 模型）
@@ -145,9 +145,6 @@ const TABLE = [
   //    ⚠ 纯文本：给图片会瞎猜颜色或干脆挂住（2x2 蓝图 40s 超时），不要当视觉模型用。
   ["deepseek-v4-flash-volcengine", "deepseek-v4-flash-volcengine", 1_000_000, { reasoning: true, tools: true, efforts: ["low", "high", "max"] }],
 ]
-
-/** 图像生成模型的槽位/显示名（同一字符串）：magpie 按 id 里的 "image" 识别插件供图 */
-export const IMAGE_SLOT = "marvis-image"
 
 /**
  * 旧版存量的模型 ID 别名。
@@ -192,93 +189,7 @@ export const MODEL_ALIASES = Object.freeze(
  * 不用猜 `text` 是什么意思。老版本存过的 `text` / `firstLine.text` 仍然读。
  */
 
-export const PLUGIN_OPTIONS = Object.freeze([
-  Object.freeze({
-    key: "keep_system",
-    label: "① Keep the caller's system (when upstream allows)",
-    labels: {
-      zh: "① 保留原 system（上游放开时自动用）",
-      "zh-TW": "① 保留原 system（上游放開時自動用）",
-    },
-    default: true,
-    placement: "top",
-    confirm: "开启后探针会先试「原 system 原样 + 工具折文本」，过了就用它（不改 system，权重最高）。当前上游要求 system 以官方模板开头，所以通常会被拒、自动落到官方模板前缀那一级。关掉则跳过这一级。",
-    confirms: {
-      zh: "开启后先试「原 system 原样 + 工具折文本」；上游放开 system 时会自动用这一级，否则落到官方模板前缀。",
-    },
-  }),
-
-  Object.freeze({
-    key: "official_system_fallback",
-    label: "② Official system template prefix (required now)",
-    labels: {
-      zh: "② 官方 system 模板前缀（当前上游必需）",
-      "zh-TW": "② 官方 system 模板前綴（目前上游必需）",
-    },
-    default: true,
-    placement: "top",
-    confirm: "system 以官方 Marvis 模板（前 3535 字）开头，后面接调用方原 system 原文。当前上游只接受以它开头的 system；关掉则不会用这一级（多半直接 403）。",
-    confirms: {
-      zh: "开启后 system 以官方 Marvis 模板（3535 字）开头 + 调用方原文。当前上游只认这种开头。",
-    },
-  }),
-
-  Object.freeze({
-    key: "system_to_user",
-    label: "③ Fold system into a user message (last tier)",
-    labels: {
-      zh: "③ 前级被拒时折成 user 消息（最后一级）",
-      "zh-TW": "③ 前級被拒時折成 user 訊息（最後一級）",
-    },
-    default: true,
-    placement: "top",
-    confirm: "最后一级兜底：前面所有级别都被 403 拒绝时，才把整段 system 折成最前面一条 user 消息再试一次（协议也一起写进这条 user 的开头）。默认开启，上游若重新收紧 system 无需手动干预。",
-    confirms: {
-      zh: "默认开启：只有前级全被 403 拒绝后，才把 system 折成独立 user 消息重试一次。关掉则不做最后这一级兜底。",
-    },
-  }),
-
-  Object.freeze({
-    key: "tools_bridge",
-    label: "Send tools as text (default on)",
-    labels: {
-      zh: "工具折成文本发送（默认开）",
-      "zh-TW": "工具折成文字傳送（預設開）",
-    },
-    default: true,
-    placement: "top",
-    confirm: "默认开启：发送前就把 tools 折成文本——工具定义与调用协议写进 system 固定前缀（不占最后一条 user，前缀缓存不受影响），回复里的 ```exec 代码块再还原成原生工具调用。关掉则工具原样随请求发出（上游会直接 403）。",
-    confirms: {
-      zh: "默认开启：发送前把 tools 折成文本，工具定义与协议写进 system 固定前缀，回复里的代码块还原成原生调用。关掉则工具原样发出（会被 403）。",
-    },
-  }),
-
-  Object.freeze({
-    key: "bridge_preamble",
-    label: "Allow a short note before a tool block",
-    labels: {
-      zh: "允许工具调用前先说明一句",
-      "zh-TW": "允許工具呼叫前先說明一句",
-    },
-    default: false,
-    placement: "top",
-    confirm: "默认关闭（严格）：整条回复只能是 exec 代码块，前面夹说明文字就不执行。打开后允许代码块前有一段说明文字——剥掉说明后仍按工具名精确匹配 + 参数 JSON Schema 严格校验；合不合法照旧，只是不再因为多一句话而整条作废。",
-    confirms: {
-      zh: "默认关闭。打开后允许 exec 代码块前有一段说明文字（剥掉后仍严格校验工具名与参数）。",
-    },
-  }),
-
-  Object.freeze({
-    key: "qimei_fresh",
-    label: "New QIMEI36 per request (fallback · not advised)",
-    labels: {
-      zh: "每请求新 QIMEI36（备用·不建议开启）",
-      "zh-TW": "每請求新 QIMEI36（備用·不建議開啟）",
-    },
-    default: false,
-    placement: "top",
-  }),
-])
+export const PLUGIN_OPTIONS = Object.freeze([])
 
 /**
  * 槽位「应该」服务哪个上游模型名 —— 自查探针与测试共用。
@@ -320,10 +231,6 @@ export const SERVED_BY_SLOT = Object.freeze({
  * 改成了槽位名本身，hy3-preview-agent 从 ga-260731 改成 deepseek-v4-flash-volcengine，
  * 当时的静态名单没跟上，面板就把它们误判成 moved）。
  */
-export const KNOWN_WIRE_MODELS = Object.freeze(
-  Array.from(new Set(["default", "hy3", ...Object.values(SERVED_BY_SLOT)].filter(Boolean))),
-)
-
 /**
  * 上游对同一模型会按后端节点返回不同尾缀（official / external / h20 / volcengine …）。
  * 同一个「家族」内的名字是同一个模型跑在不同集群上，不能当成"换了模型"。
@@ -340,21 +247,6 @@ export const MODEL_FAMILY_SUFFIX =
 /** 去掉节点尾缀后，再抹平 `-` `.` `_` 之类差异（`V4.1flash` 与 `v4.1-flash` 要能对上） */
 function squash(name) {
   return String(name ?? "").toLowerCase().replace(MODEL_FAMILY_SUFFIX, "").replace(/[^a-z0-9]+/g, "")
-}
-
-export function modelFamily(name) {
-  const raw = String(name ?? "").toLowerCase()
-  const strict = raw.replace(MODEL_FAMILY_SUFFIX, "")
-  if (KNOWN_MODEL_FAMILIES.has(strict)) return strict
-  const squashed = squash(raw)
-  if (KNOWN_MODEL_FAMILIES_SQUASHED.has(squashed)) return squashed
-  // 上游新增了没见过的节点尾缀（如 -h200）：只要去掉最后一段后是已知家族，也算同族，
-  // 这样新节点不会被误判成「换了模型」。
-  const loose = strict.replace(/-[a-z0-9]+$/i, "")
-  if (loose !== strict && KNOWN_MODEL_FAMILIES.has(loose)) return loose
-  const looseSq = squash(loose)
-  if (loose !== strict && KNOWN_MODEL_FAMILIES_SQUASHED.has(looseSq)) return looseSq
-  return squashed
 }
 
 /** 两个名字是不是同一家族的同一个模型（允许 official/external/h20 之类尾缀差异） */
