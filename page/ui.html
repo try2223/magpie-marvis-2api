@@ -270,7 +270,9 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\get-official-qimei.ps1"</pre
     <div class="glass card">
       <div class="hint" style="margin:0 0 8px">
         每次请求三项耗时：<b>造头</b>（含 OAuth 号现申请 qimei 的网络往返；NAS 方式登录接近 0）、
-        <b>首字</b>（上游第一块数据到达）、<b>总耗时</b>。慢在哪一眼就能看出来。<br>
+        <b>首字</b>（上游第一块数据到达）、<b>总耗时</b>。慢在哪一眼就能看出来。
+        「路由」列是上游回的 <code>marvis-model-level</code>（L1 / L2，悬停看 <code>marvis-routed-model</code>）：
+        落到 L1 的请求更容易 500 / 需要换槽重发。<br>
         日志默认不写；打开上面的开关（或设环境变量 <code>MARVIS_TIMING=1</code>）后每次请求会在 magpie 日志里打一行，
         Linux 上看：<code>journalctl -u magpie -f | grep 计时</code>。
       </div>
@@ -922,10 +924,12 @@ async function loadTiming() {
       return '<tr><td>' + t + '</td><td>' + esc(e.model || "-") + '</td>' +
         '<td>' + (e.hdrMs ?? "—") + '</td><td>' + (e.firstMs ?? "—") + '</td><td>' + (e.totalMs ?? "—") + '</td>' +
         '<td>' + (e.stream ? "流式" : "非流式") + '</td><td>' + (e.tools || 0) + '</td>' +
+        '<td title="' + esc(e.routedModel || "") + '">' + (e.modelLevel === null || e.modelLevel === undefined ? "—" : ("L" + e.modelLevel)) + '</td>' +
         '<td><span class="' + tag + '">' + esc(e.status || "") + '</span></td></tr>'
     }).join("")
     box.innerHTML = '<table class="tbl"><thead><tr><th>时间</th><th>模型</th><th>造头 ms</th><th>首字 ms</th>' +
-      '<th>总 ms</th><th>方式</th><th>工具数</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      '<th>总 ms</th><th>方式</th><th>工具数</th>' +
+      '<th title="上游 marvis-model-level：L1 常落到 router 上返回 5104002">路由</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table>'
   } catch { /* 页面照常用 */ }
 }
 

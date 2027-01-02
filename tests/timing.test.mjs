@@ -48,3 +48,21 @@ test("没开开关时不打日志、不抛错", () => {
     if (before !== undefined) process.env.MARVIS_TIMING = before
   }
 })
+
+test("markRouted 记录上游路由（level 数字，名字原样）", () => {
+  const e = mod.startTiming({ model: "m", stream: true, tools: 0 })
+  mod.markRouted(e, "qwen-finetune-Dpo-router-1112", "2")
+  assert.equal(e.routedModel, "qwen-finetune-Dpo-router-1112")
+  assert.equal(e.modelLevel, 2)
+  mod.markRouted(e, "", null) // 空值不覆盖
+  assert.equal(e.routedModel, "qwen-finetune-Dpo-router-1112")
+  assert.equal(e.modelLevel, 2)
+})
+
+test("超过 2 分钟仍是 running 的条目，读取时标成「未收尾」", () => {
+  const e = mod.startTiming({ model: "stale", stream: true, tools: 0 })
+  e.at = Date.now() - 130_000
+  const hit = mod.timingsPayload().entries.find((x) => x.id === e.id)
+  assert.equal(hit.status, "未收尾")
+  assert.equal(e.status, "running", "原始对象不改")
+})

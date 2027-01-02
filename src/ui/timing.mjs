@@ -57,6 +57,8 @@ export function startTiming(meta = {}) {
     hdrMs: null,
     firstMs: null,
     totalMs: null,
+    routedModel: "",
+    modelLevel: null,
     status: "running",
   }
   ring.push(entry)
@@ -66,6 +68,15 @@ export function startTiming(meta = {}) {
 
 export function markHeaders(entry, ms) {
   if (entry) entry.hdrMs = Math.round(ms)
+}
+
+/** 上游会回 marvis-routed-model / marvis-model-level：用来判断这次落到哪条内部路由（level 1 常 500） */
+export function markRouted(entry, routedModel, modelLevel) {
+  if (!entry) return
+  if (routedModel) entry.routedModel = String(routedModel)
+  if (modelLevel === null || modelLevel === undefined || modelLevel === "") return
+  const n = Number(modelLevel)
+  if (Number.isFinite(n)) entry.modelLevel = n
 }
 
 export function markFirst(entry, ms) {
@@ -89,9 +100,11 @@ export function markDone(entry, ms, status = "ok") {
 
 /** 给页面用：最近 N 条（新的在前）+ 日志开关状态 */
 export function timingsPayload() {
-  return {
-    log: timingLogOn(),
-    max: MAX,
-    entries: [...ring].reverse(),
-  }
+  const now = Date.now()
+  const entries = [...ring].reverse().map((e) => {
+    // 客户端中途断开时流的 flush 不会被调用 → 这条永远是 running；超过 2 分钟就标成「未收尾」
+    if (e.status === "running" && now - e.at > 120_000) return { ...e, status: "未收尾" }
+    return e
+  })
+  return { log: timingLogOn(), max: MAX, entries }
 }

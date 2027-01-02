@@ -7,6 +7,8 @@
 - journal 日志默认关闭；页面勾「写 journal 日志」或设 `MARVIS_TIMING=1` 后，每次请求打一行：
   `[marvis] 计时 hdr=2ms first=1043ms total=1280ms model=… stream=1 tools=80 status=ok`
 - 计时只记时间戳与模型名，不记 prompt / 参数内容
+- 计时表新增「路由」列：上游回的 `marvis-model-level`（L1 / L2，悬停看 `marvis-routed-model`）——
+  落到 L1 的请求更容易返回 5104002 / 需要换槽重发
 
 ## 0.6.0 — 2027-01-02
 

@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { configDir } from "../marvis/fingerprint.mjs"
 import { BASE_V1, DEFAULT_MODEL, DISPLAY_BY_SLOT, canonicalModelId, isUnavailableModel, SERVED_BY_SLOT, sameModelFamily, displayForFamily } from "../context.mjs"
 import { llmHeaders } from "../marvis/protocol.mjs"
-import { startTiming, markHeaders, markFirst, markDone } from "../ui/timing.mjs"
+import { startTiming, markHeaders, markFirst, markDone, markRouted } from "../ui/timing.mjs"
 import { ImageError, generateImages } from "../marvis/image.mjs"
 import { normalizeTools } from "../marvis/tool-schema.mjs"
 import { InvalidImageError, normalizeMessages } from "../marvis/images.mjs"
@@ -243,6 +243,7 @@ export function loaderHook(input, options = {}) {
         let response
         try {
           response = await fetch(upstreamUrl, { ...init, body, headers: merged })
+          markRouted(timing, response.headers.get("marvis-routed-model"), response.headers.get("marvis-model-level"))
         } catch (err) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
@@ -275,6 +276,7 @@ export function loaderHook(input, options = {}) {
               delete merged2["content-encoding"]
               delete merged2["Content-Encoding"]
               const r2 = await fetch(upstreamUrl, { ...init, body: altBody, headers: merged2 })
+              markRouted(timing, r2.headers.get("marvis-routed-model"), r2.headers.get("marvis-model-level"))
               if (r2.ok) {
                 try { console.error(`[marvis] 5104002 → 换模型 ${alt} 重试成功（原 ${requestJson.model}）`) } catch { /* 无 console */ }
                 return finalizeResponse(r2)
