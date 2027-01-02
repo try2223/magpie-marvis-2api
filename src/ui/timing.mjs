@@ -54,6 +54,8 @@ export function startTiming(meta = {}) {
     model: String(meta.model ?? ""),
     stream: meta.stream === true,
     tools: Number(meta.tools ?? 0) || 0,
+    bytes: Number(meta.bytes ?? 0) || 0,
+    parts: meta.parts || null,
     hdrMs: null,
     firstMs: null,
     totalMs: null,

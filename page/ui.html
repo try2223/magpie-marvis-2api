@@ -924,11 +924,14 @@ async function loadTiming() {
       return '<tr><td>' + t + '</td><td>' + esc(e.model || "-") + '</td>' +
         '<td>' + (e.hdrMs ?? "—") + '</td><td>' + (e.firstMs ?? "—") + '</td><td>' + (e.totalMs ?? "—") + '</td>' +
         '<td>' + (e.stream ? "流式" : "非流式") + '</td><td>' + (e.tools || 0) + '</td>' +
+        '<td title="' + (e.parts ? ('system ' + e.parts.sys + ' / tools ' + e.parts.tools + ' / 消息 ' + e.parts.msgs) : '') + '">' +
+          (e.bytes ? Math.round(e.bytes / 1024) + ' KB' : '—') + '</td>' +
         '<td title="' + esc(e.routedModel || "") + '">' + (e.modelLevel === null || e.modelLevel === undefined ? "—" : ("L" + e.modelLevel)) + '</td>' +
         '<td><span class="' + tag + '">' + esc(e.status || "") + '</span></td></tr>'
     }).join("")
     box.innerHTML = '<table class="tbl"><thead><tr><th>时间</th><th>模型</th><th>造头 ms</th><th>首字 ms</th>' +
       '<th>总 ms</th><th>方式</th><th>工具数</th>' +
+      '<th title="请求体大小（悬停看 system / tools / 消息 各占多少）">大小</th>' +
       '<th title="上游 marvis-model-level：L1 常落到 router 上返回 5104002">路由</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table>'
   } catch { /* 页面照常用 */ }
 }

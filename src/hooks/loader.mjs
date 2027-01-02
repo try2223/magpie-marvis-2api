@@ -39,6 +39,44 @@ const MODEL_ISSUE =
 const RISK_BLOCK = /4100404|风控拦截/
 const AUTH_EXPIRED = /4100403|登录态过期|未登录/
 
+
+// 请求体太大时（半黑号走 /v1/messages 的备用槽位，实测 > ~200KB 就 3000101）：
+// 保留 system + 最近的消息，把最早的历史丢掉，直到压到 LIMIT 以下。
+const TRIM_LIMIT = 150_000
+
+export function trimTooBigMessages(json, limit = TRIM_LIMIT) {
+  if (!json || !Array.isArray(json.messages)) return null
+  const size = JSON.stringify(json).length
+  if (size <= limit) return null
+  const msgs = json.messages
+  const isSys = (m) => m && (m.role === "system" || m.role === "developer")
+  const sysLen = msgs.filter(isSys).reduce((n, m) => n + JSON.stringify(m).length, 0)
+  const toolsLen = Array.isArray(json.tools) ? JSON.stringify(json.tools).length : 0
+  let budget = Math.max(limit - sysLen - toolsLen - 200, 20_000)
+  const keep = []
+  let used = 0
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    if (isSys(msgs[i])) continue
+    const len = JSON.stringify(msgs[i]).length
+    if (keep.length && used + len > budget) break
+    keep.unshift(msgs[i])
+    used += len
+  }
+  // 开头不能是 tool 结果（会变成「未知 tool_call_id」）；assistant 的 tool_calls 也可能被切断 → 往前跳过
+  while (keep.length && (keep[0].role === "tool" || (keep[0].role === "assistant" && Array.isArray(keep[0].tool_calls) && keep[0].tool_calls.length))) keep.shift()
+  if (!keep.length) return null
+  const sys = msgs.filter(isSys)
+  const dropped = msgs.length - keep.length - sys.length
+  if (dropped <= 0) return null
+  return {
+    json: { ...json, messages: [...sys, ...keep] },
+    dropped,
+    kept: keep.length,
+    before: size,
+    after: JSON.stringify({ ...json, messages: [...sys, ...keep] }).length,
+  }
+}
+
 function errorResponse(status, code, message, headers = {}) {
   return new Response(JSON.stringify({ error: { type: "upstream_error", code, message } }), {
     status,
@@ -199,6 +237,18 @@ export function loaderHook(input, options = {}) {
           }
         }
 
+        // 半黑号走备用端点：请求太大（实测 > ~200KB 会 3000101）→ 丢掉最早的历史，保留 system + 最近的消息
+        if (!chatOk && requestJson) {
+          const trimmed = trimTooBigMessages(requestJson)
+          if (trimmed) {
+            requestJson = trimmed.json
+            body = JSON.stringify(requestJson)
+            try {
+              console.error(`[marvis] 请求太大（${trimmed.before} 字节）→ 已裁掉 ${trimmed.dropped} 条最早的消息，保留最近 ${trimmed.kept} 条（${trimmed.after} 字节）`)
+            } catch { /* 无 console */ }
+          }
+        }
+
         // 鉴权头（每次现签；loginType 6 = NAS 头，1/2 = OAuth uskey 头）
         const id = randomUUID().replace(/-/g, "")
         const model = (requestJson && typeof requestJson.model === "string" && requestJson.model) || DEFAULT_MODEL
@@ -216,10 +266,27 @@ export function loaderHook(input, options = {}) {
         }
 
         // 首字计时：造头耗时（OAuth 账号这里含现申请 qimei 的网络往返；NAS 账号通常 < 5ms）
+        // 请求体大小拆一下（大请求 3000101 时一眼看出是 tools 还是 system / 历史占的）
+        const parts = (() => {
+          const p = { sys: 0, tools: 0, msgs: 0 }
+          try {
+            if (Array.isArray(requestJson?.tools)) p.tools = JSON.stringify(requestJson.tools).length
+            if (Array.isArray(requestJson?.messages)) {
+              for (const m of requestJson.messages) {
+                const len = JSON.stringify(m ?? "").length
+                if (m && (m.role === "system" || m.role === "developer")) p.sys += len
+                else p.msgs += len
+              }
+            }
+          } catch { /* 拆不出来就算了 */ }
+          return p
+        })()
         const timing = startTiming({
           model,
           stream: requestJson ? requestJson.stream === true : false,
           tools: Array.isArray(requestJson?.tools) ? requestJson.tools.length : 0,
+          bytes: typeof body === "string" ? body.length : 0,
+          parts,
         })
         markHeaders(timing, performance.now() - t0)
 
@@ -257,6 +324,7 @@ export function loaderHook(input, options = {}) {
         markDone(timing, performance.now() - t0, `http_${response.status}`)
 
         // 5104002（RPC 报错 = 这个槽位的后端没了）→ 换还活着的内部槽位重发一次（现签新头）
+        let fbNote = ""   // 回退槽最后一次失败的状态码+原文（判断是不是「上下文太大」）
         if (!chatOk && response.status === 500 && /5104002/.test(text) && requestJson && typeof requestJson.model === "string") {
           for (const alt of ALIVE_FALLBACK_MODELS) {
             if (alt === requestJson.model) continue
@@ -279,10 +347,27 @@ export function loaderHook(input, options = {}) {
               markRouted(timing, r2.headers.get("marvis-routed-model"), r2.headers.get("marvis-model-level"))
               if (r2.ok) {
                 try { console.error(`[marvis] 5104002 → 换模型 ${alt} 重试成功（原 ${requestJson.model}）`) } catch { /* 无 console */ }
+                markDone(timing, performance.now() - t0, `ok·回退${alt}`)
                 return finalizeResponse(r2)
               }
-            } catch { /* 换下一个活槽 */ }
+              // 回退也失败：把状态码和原文打出来（以前这里静默，500 时看不出原因）
+              try {
+                const t2 = await r2.clone().text()
+                fbNote = `HTTP ${r2.status} ${String(t2).replace(/\s+/g, " ").slice(0, 200)}`
+                console.error(`[marvis] 5104002 回退 ${alt} 失败：${fbNote}（请求 ${altBody.length} 字节）`)
+              } catch { /* 读不出来就算了 */ }
+            } catch (err) { try { console.error(`[marvis] 5104002 回退 ${alt} 异常：${String(err?.message ?? err)}`) } catch { /* */ } }
           }
+        }
+
+        // 回退槽报 3000101 / 3000100 = 请求体太大（实测 50 万字符以上就会），给可读的 502
+        if (fbNote && /3000101|3000100|max input token/i.test(fbNote)) {
+          return errorResponse(
+            502,
+            "context_overflow",
+            "这一发太大：原模型 5104002（槽位不可用），换的备用槽位也拒收（" + fbNote.slice(0, 120) + "）。"
+              + "请缩短对话历史 / 少带点工具或把 max_tokens 调小后重试。",
+          )
         }
 
         // 上下文超限（3000100）：输入+输出预算超容量 → 降输出预算重试一次；还是不行 502
